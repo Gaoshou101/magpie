@@ -83,19 +83,21 @@ func TestAdaptiveThinking(t *testing.T) {
 // sends it, fitted to their levels; a budget alone leaves them at theirs
 func TestGLMEffortInOutputConfig(t *testing.T) {
 	for model, want := range map[string]bool{
-		"GLM-5.3": true, "glm-5.3-flash": true, "GLM-5.2": true, "zai/glm-5.3": true,
+		"GLM-5.4": true, "GLM-5.3": true, "glm-5.3-flash": true, "GLM-5.2": true, "zai/glm-5.3": true, "zcode/GLM-5.4": true,
 		"GLM-5-Turbo": false, "glm-5.1": false, "glm-5.30": false, "claude-opus-5-5": false,
 	} {
 		if got := effortInOutputConfig.MatchString(model); got != want {
 			t.Errorf("effortInOutputConfig(%q) = %v", model, got)
 		}
 	}
-	var out map[string]any
-	json.Unmarshal(buildAnthropic(&Request{Thinking: true, Effort: "max"}, "GLM-5.3"), &out)
-	if oc, _ := json.Marshal(out["output_config"]); string(oc) != `{"effort":"max"}` {
-		t.Errorf("output_config = %s", oc)
+	for _, id := range []string{"GLM-5.3", "GLM-5.4"} {
+		var out map[string]any
+		json.Unmarshal(buildAnthropic(&Request{Thinking: true, Effort: "max"}, id), &out)
+		if oc, _ := json.Marshal(out["output_config"]); string(oc) != `{"effort":"max"}` {
+			t.Errorf("%s output_config = %s", id, oc)
+		}
 	}
-	out = nil
+	var out map[string]any
 	json.Unmarshal(buildAnthropic(&Request{Thinking: true, Effort: "high"}, "GLM-5-Turbo"), &out)
 	if out["output_config"] != nil {
 		t.Errorf("GLM-5-Turbo asked output_config: %v", out["output_config"])

@@ -20,6 +20,7 @@ func TestDshMaxReachesOutputEffortModels(t *testing.T) {
 		route string
 		want  bool
 	}{
+		{"zcode/GLM-5.4", "anthropic-messages", true},
 		{"zcode/GLM-5.3", "anthropic-messages", true},
 		{"zai/glm-5.2", "anthropic-messages", true},
 		{"minimax/MiniMax-M3.1-Flash", "anthropic-messages", false},
