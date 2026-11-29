@@ -1177,7 +1177,12 @@ func allProviders() []Provider {
 	AllBuiltAt.Store(time.Now().UnixNano())
 	f := load()
 	out, picks := ownOf(f)
-	for _, a := range Accounts() {
+	movedBefore := accountSettingsMoved.Load()
+	accts := Accounts()
+	if accountSettingsMoved.Load() != movedBefore {
+		_, picks = ownOf(load())
+	}
+	for _, a := range accts {
 		if _, taken := find(out, a.ID); taken || picks[a.ID].Hidden {
 			continue
 		}

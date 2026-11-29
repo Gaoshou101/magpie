@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"slices"
 	"strings"
@@ -231,9 +232,10 @@ func pluginLogins(pp plugin.Provider) []pluginLogin {
 	labels := pluginLabels(pp, named)
 	// looked at as kept, and copied only at the first change: nearly
 	// every list changes nothing, and a page's state lists each plugin's
-	settle := func(ls []savedLogin) ([]savedLogin, bool) {
+	settle := func(ls []savedLogin, allowRename bool, moved map[string]string) ([]savedLogin, bool, map[string]string) {
 		changed := false
 		have := map[string]bool{}
+		var moves map[string]string
 		var keep []savedLogin
 		for i, l := range ls {
 			drop, edit := false, false
@@ -244,7 +246,18 @@ func pluginLogins(pp plugin.Provider) []pluginLogin {
 					have[l.Home] = true
 					renamed := l.User != labels[l.Home]
 					if renamed {
-						l.User, edit = labels[l.Home], true
+						needMove := l.User != "" && !slices.ContainsFunc(pp.Accounts, func(a plugin.Account) bool {
+							return accountKey(labels[a.Key]) == accountKey(l.User)
+						})
+						if needMove {
+							if moves == nil {
+								moves = map[string]string{}
+							}
+							moves[l.User] = labels[l.Home]
+						}
+						if !needMove || (allowRename && moved[l.User] == labels[l.Home]) {
+							l.User, edit = labels[l.Home], true
+						}
 					}
 					// the agent's own, hidden, shows again once the agent signs
 					// in anew: told by its sign-in's mark, else by another account
@@ -271,18 +284,27 @@ func pluginLogins(pp plugin.Provider) []pluginLogin {
 				ls = append(ls, savedLogin{Agent: agent, User: labels[a.Key], Home: a.Key, On: true, Seen: time.Now().UTC().Truncate(time.Second)})
 			}
 		}
-		return ls, changed
+		return ls, changed, moves
 	}
 	// what nothing changes takes no lock: taken, it opens logins.json's
 	// lock file, across magpies, and /api/providers lists every plugin
-	// (a fifth of its CPU). A change is made from a read under it.
-	if _, changed := settle(sharedLogins()); changed {
-		pluginLoginLocks.Add(1)
-		loginsMu.Lock()
-		if ls, changed := settle(sharedLogins()); changed {
-			_ = writeLogins(ls)
+	// (a fifth of its CPU). Per-account settings are migrated before writing
+	// renamed labels so a transient providers.json error is retried next load.
+	if _, changed, moves := settle(sharedLogins(), false, nil); changed || len(moves) > 0 {
+		var moveErr error
+		if len(moves) > 0 {
+			if moveErr = moveAccountSettings(pp.ID, moves); moveErr != nil {
+				log.Printf("plugin %s: deferring account rename (%v); keeping old login labels for retry", pp.ID, moveErr)
+			}
 		}
-		loginsMu.Unlock()
+		if _, stillChanged, _ := settle(sharedLogins(), moveErr == nil, moves); stillChanged {
+			pluginLoginLocks.Add(1)
+			loginsMu.Lock()
+			if ls, changed, _ := settle(sharedLogins(), moveErr == nil, moves); changed {
+				_ = writeLogins(ls)
+			}
+			loginsMu.Unlock()
+		}
 	}
 	var out []pluginLogin
 	for _, l := range sideLogins(agent, "", func(l savedLogin) bool { _, ok := byKey[l.Home]; return ok && l.Hidden == "" }) {

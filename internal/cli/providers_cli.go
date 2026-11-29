@@ -2022,14 +2022,7 @@ func accountModelsCmd(rest []string) error {
 		fmt.Println(muted.Render(p.Name + " has no account or key"))
 		return nil
 	}
-	label := map[string]string{}
-	for _, k := range p.KeyList() {
-		if k.Name != "" {
-			label[k.ID] = k.Name + " " + muted.Render(k.Masked+" · "+k.ID)
-		} else {
-			label[k.ID] = k.Masked + " " + muted.Render(k.ID)
-		}
-	}
+	label := accountLabels(*p)
 	for _, r := range refs {
 		name := r
 		if l, ok := label[r]; ok {
@@ -2136,14 +2129,19 @@ func accountCapCmd(rest []string) error {
 		fmt.Println(muted.Render(p.Name + " has no account"))
 		return nil
 	}
+	label := accountLabels(*p)
 	for _, r := range refs {
+		name := r
+		if l, ok := label[r]; ok {
+			name = l
+		}
 		caps := p.CapsOf(r)
 		if caps.All > 0 {
-			fmt.Printf("%s · capped at %d%% of each usage window\n", r, caps.All)
+			fmt.Printf("%s · capped at %d%% of each usage window\n", name, caps.All)
 		} else if len(caps.Windows) > 0 || len(caps.Amounts) > 0 {
-			fmt.Println(r, muted.Render("· no cap on its other windows: used to 100%"))
+			fmt.Println(name, muted.Render("· no cap on its other windows: used to 100%"))
 		} else {
-			fmt.Println(r, muted.Render("· no cap: used to 100%"))
+			fmt.Println(name, muted.Render("· no cap: used to 100%"))
 		}
 		for _, w := range slices.Sorted(maps.Keys(caps.Windows)) {
 			if c := caps.Windows[w]; c >= 100 {
@@ -2226,14 +2224,7 @@ func accountConcurrencyCmd(rest []string) error {
 		fmt.Println(muted.Render(p.Name + " has no account or key"))
 		return nil
 	}
-	label := map[string]string{}
-	for _, k := range p.KeyList() {
-		if k.Name != "" {
-			label[k.ID] = k.Name + " " + muted.Render(k.Masked+" · "+k.ID)
-		} else {
-			label[k.ID] = k.Masked + " " + muted.Render(k.ID)
-		}
-	}
+	label := accountLabels(*p)
 	base := p.Concurrency()
 	for _, r := range refs {
 		name := r
@@ -2293,17 +2284,49 @@ func accountWeightCmd(rest []string) error {
 		fmt.Println(muted.Render(p.Name + " has no account"))
 		return nil
 	}
+	label := accountLabels(*p)
 	for _, r := range refs {
+		name := r
+		if l, ok := label[r]; ok {
+			name = l
+		}
 		if w := p.AccountWeight(r); w > 1 {
-			fmt.Printf("%s · weight %d\n", r, w)
+			fmt.Printf("%s · weight %d\n", name, w)
 		} else {
-			fmt.Println(r, muted.Render("· weight 1"))
+			fmt.Println(name, muted.Render("· weight 1"))
 		}
 	}
 	if p.Routing != provider.Weighted {
 		fmt.Println(muted.Render("Weights count with routing=weight: magpie provider set " + p.ID + " routing=weight"))
 	}
 	return nil
+}
+
+// accountLabels formats each account or key ref with its masked value and
+// stable id so listings can be passed back to account-scoped commands.
+func accountLabels(p provider.Provider) map[string]string {
+	label := map[string]string{}
+	if p.Account == nil {
+		for _, k := range p.KeyList() {
+			if k.Name != "" {
+				label[k.ID] = k.Name + " " + muted.Render(k.Masked+" · "+k.ID)
+			} else {
+				label[k.ID] = k.Masked + " " + muted.Render(k.ID)
+			}
+		}
+		return label
+	}
+	if p.IsPlugin() {
+		for _, a := range p.AccountIDs() {
+			shown := p.AccountShown(a.User)
+			if shown != a.User {
+				label[a.User] = shown + " " + muted.Render(a.User+" · "+a.ID)
+			} else {
+				label[a.User] = shown + " " + muted.Render(a.ID)
+			}
+		}
+	}
+	return label
 }
 
 // queueCmd shows, or sets, how many requests may wait for each of a

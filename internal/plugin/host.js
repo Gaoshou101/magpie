@@ -1333,7 +1333,7 @@ function inScope(provider, key, fn, signIn = false) {
 globalThis[Symbol.for("magpie.spawnedBy")] = () => scope.getStore()?.provider ?? ""
 
 function whoOf(a) {
-  return a?.accountId ?? a?.metadata?.email ?? a?.email ?? ""
+  return [a?.accountId, a?.metadata?.email, a?.metadata?.account, a?.email].find((s) => typeof s === "string" && s) ?? ""
 }
 
 // hintOf tells an account with no id from another: the end of its key.

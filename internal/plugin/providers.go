@@ -935,7 +935,8 @@ type storedAuth struct {
 	Email     string          `json:"email"`
 	Key       string          `json:"key"`
 	Metadata  struct {
-		Email string `json:"email"`
+		Email   string          `json:"email"`
+		Account json.RawMessage `json:"account"`
 	} `json:"metadata"`
 }
 
@@ -1008,7 +1009,7 @@ func accountsOf(auth map[string]storedAuth, provider string) []Account {
 		if ProviderOf(k) != provider {
 			continue
 		}
-		who := firstNonEmpty(a.AccountID, a.Metadata.Email, a.Email)
+		who := firstNonEmpty(a.AccountID, a.Metadata.Email, jsonString(a.Metadata.Account), a.Email)
 		acct := Account{Key: k, Type: a.Type, AccountID: who}
 		if a.Type == "api" && len(a.Key) >= 12 {
 			acct.Hint = a.Key[len(a.Key)-4:]
@@ -1025,6 +1026,14 @@ func accountsOf(auth map[string]storedAuth, provider string) []Account {
 		return strings.Compare(a.Key, b.Key)
 	})
 	return out
+}
+
+func jsonString(raw json.RawMessage) string {
+	var s string
+	if len(raw) == 0 || json.Unmarshal(raw, &s) != nil {
+		return ""
+	}
+	return s
 }
 
 func firstNonEmpty(ss ...string) string {

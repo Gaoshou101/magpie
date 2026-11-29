@@ -39,7 +39,7 @@ func AuthWho(raw json.RawMessage) string {
 	if json.Unmarshal(raw, &a) != nil {
 		return ""
 	}
-	return firstNonEmpty(a.AccountID, a.Metadata.Email, a.Email)
+	return firstNonEmpty(a.AccountID, a.Metadata.Email, jsonString(a.Metadata.Account), a.Email)
 }
 
 // AuthExpires is when an OAuth sign-in entry's access token runs out, in

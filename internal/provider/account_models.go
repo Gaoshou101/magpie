@@ -135,6 +135,15 @@ func ResolveAccount(pid, ref string) (string, error) {
 			return p.ID + "/" + r.ID, nil
 		}
 	}
+	if p.Account != nil {
+		if u, ok := p.accountRef(ref); ok {
+			for _, r := range p.AccountIDs() {
+				if accountKey(r.User) == accountKey(u) {
+					return p.ID + "/" + r.ID, nil
+				}
+			}
+		}
+	}
 	if p.Account == nil {
 		return "", fmt.Errorf("%s has no key %q", p.Name, ref)
 	}
@@ -185,6 +194,9 @@ func (a AccountRef) Shown(p Provider) string {
 // GUI passes it, and a name given to another account never takes it.
 func (p Provider) accountRef(ref string) (string, bool) {
 	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return "", false
+	}
 	for _, r := range p.AccountRefs() {
 		if accountKey(r) == accountKey(ref) {
 			return r, true
@@ -194,6 +206,16 @@ func (p Provider) accountRef(ref string) (string, bool) {
 		if u, err := AccountByName(p.ID, p.AccountRefs(), ref); err == nil && u != "" {
 			return u, true
 		}
+		for _, a := range p.AccountIDs() {
+			if strings.EqualFold(a.ID, ref) {
+				return a.User, true
+			}
+		}
+		if p.IsPlugin() {
+			if u, ok := p.pluginAccountRef(ref); ok {
+				return u, true
+			}
+		}
 	}
 	if p.Account == nil {
 		for _, k := range p.KeyList() {
@@ -201,6 +223,85 @@ func (p Provider) accountRef(ref string) (string, bool) {
 				return k.ID, true
 			}
 		}
+	}
+	return "", false
+}
+
+// pluginAccountRef resolves a plugin account by its usage().user display
+// name, unique 4-char API key suffix (with or without leading ellipsis),
+// or unique plugin AccountID, refusing anything ambiguous.
+func (p Provider) pluginAccountRef(ref string) (string, bool) {
+	refs := p.AccountRefs()
+	if len(refs) == 0 {
+		return "", false
+	}
+	canon := map[string]string{}
+	for _, r := range refs {
+		canon[accountKey(r)] = r
+	}
+	var matches []string
+	for _, r := range refs {
+		if u := p.PluginUser(r); u != "" && strings.EqualFold(u, ref) {
+			matches = append(matches, r)
+		}
+	}
+	if len(matches) == 1 {
+		return matches[0], true
+	}
+	if len(matches) > 1 {
+		return "", false
+	}
+
+	ls := pluginLogins(*p.Account.plugin)
+	if len(ls) == 0 {
+		return "", false
+	}
+	active := make([]pluginLogin, 0, len(ls))
+	for _, l := range ls {
+		if r, ok := canon[accountKey(l.User)]; ok {
+			l.User = r
+			active = append(active, l)
+		}
+	}
+	if len(active) == 0 {
+		return "", false
+	}
+
+	hintRef := strings.TrimSpace(ref)
+	if len(hintRef) > len("api key ") && strings.EqualFold(hintRef[:len("api key ")], "api key ") {
+		rest := strings.TrimSpace(hintRef[len("api key "):])
+		if strings.HasPrefix(rest, "…") || strings.HasPrefix(rest, "...") {
+			hintRef = rest
+		} else {
+			hintRef = ""
+		}
+	}
+	hintRef = strings.TrimPrefix(hintRef, "…")
+	hintRef = strings.TrimPrefix(hintRef, "...")
+	hintRef = strings.TrimSpace(hintRef)
+	if hintRef != "" {
+		matches = nil
+		for _, l := range active {
+			if l.acct.Type == "api" && l.acct.Hint != "" && strings.EqualFold(l.acct.Hint, hintRef) {
+				matches = append(matches, l.User)
+			}
+		}
+		if len(matches) == 1 {
+			return matches[0], true
+		}
+		if len(matches) > 1 {
+			return "", false
+		}
+	}
+
+	matches = nil
+	for _, l := range active {
+		if l.acct.AccountID != "" && strings.EqualFold(l.acct.AccountID, ref) {
+			matches = append(matches, l.User)
+		}
+	}
+	if len(matches) == 1 {
+		return matches[0], true
 	}
 	return "", false
 }

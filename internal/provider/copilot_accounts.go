@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/yetone/magpie/internal/appdir"
@@ -146,6 +147,8 @@ func renameSettled(ls []savedLogin) []savedLogin {
 // has already stays, and the old one with it. providers.json is read for
 // the edit, so one that can't be read stops it, and written only when a
 // setting moved.
+var accountSettingsMoved atomic.Int64
+
 func moveAccountSettings(id string, moves map[string]string) error {
 	if len(moves) == 0 {
 		return nil
@@ -175,7 +178,11 @@ func moveAccountSettings(id string, moves map[string]string) error {
 	if !moved {
 		return nil
 	}
-	return store(f)
+	if err := store(f); err != nil {
+		return err
+	}
+	accountSettingsMoved.Add(1)
+	return nil
 }
 
 func moveKey[V any](m map[string]V, from, to string) bool {
