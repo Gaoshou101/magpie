@@ -1,7 +1,9 @@
 package provider
 
 import (
+	"encoding/binary"
 	"encoding/json"
+	"strings"
 	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -383,4 +385,338 @@ func jsonU4(s []byte) rune {
 		r = r*16 + rune(c)
 	}
 	return r
+}
+
+// topStringField reads a top-level string member named target from a JSON
+// object body while validating the full JSON structure without allocating for
+// unrelated values. Returns ("", false) when body is not a JSON object/null,
+// exceeds jsonMaxDepth, has malformed JSON, or has a non-string non-null value
+// for target, letting callers fall back to encoding/json.
+func topStringField(body []byte, target string) (string, bool) {
+	d := jsonReader{b: body}
+	d.space()
+	if d.i >= len(d.b) {
+		return "", false
+	}
+	if d.b[d.i] == 'n' {
+		if d.word("null") {
+			d.space()
+			return "", d.i == len(d.b)
+		}
+		return "", false
+	}
+	if d.b[d.i] != '{' {
+		return "", false
+	}
+	d.i++ // {
+	d.space()
+	if d.i < len(d.b) && d.b[d.i] == '}' {
+		d.i++
+		d.space()
+		return "", d.i == len(d.b)
+	}
+	var val string
+	for {
+		if d.i >= len(d.b) || d.b[d.i] != '"' {
+			return "", false
+		}
+		rawKey, esc, wide, ok := d.scanKey()
+		if !ok {
+			return "", false
+		}
+		var match bool
+		if !esc && !wide {
+			match = asciiEqualFold(rawKey, target)
+		} else if k, ok := jsonUnquote(rawKey); ok {
+			match = strings.EqualFold(string(k), target)
+		} else {
+			return "", false
+		}
+		d.space()
+		if d.i >= len(d.b) || d.b[d.i] != ':' {
+			return "", false
+		}
+		d.i++
+		d.space()
+		if match {
+			if d.i >= len(d.b) {
+				return "", false
+			}
+			switch d.b[d.i] {
+			case '"':
+				s, ok := d.str()
+				if !ok {
+					return "", false
+				}
+				val = s.(string)
+			case 'n':
+				if !d.word("null") {
+					return "", false
+				}
+			default:
+				return "", false
+			}
+		} else if !d.skipValue(1) {
+			return "", false
+		}
+		d.space()
+		if d.i >= len(d.b) {
+			return "", false
+		}
+		switch d.b[d.i] {
+		case ',':
+			d.i++
+			d.space()
+		case '}':
+			d.i++
+			d.space()
+			return val, d.i == len(d.b)
+		default:
+			return "", false
+		}
+	}
+}
+
+func asciiEqualFold(b []byte, s string) bool {
+	if len(b) != len(s) {
+		return false
+	}
+	for i := 0; i < len(b); i++ {
+		ca, cb := b[i], s[i]
+		if ca == cb {
+			continue
+		}
+		if 'A' <= ca && ca <= 'Z' {
+			ca += 'a' - 'A'
+		}
+		if 'A' <= cb && cb <= 'Z' {
+			cb += 'a' - 'A'
+		}
+		if ca != cb {
+			return false
+		}
+	}
+	return true
+}
+
+func (d *jsonReader) scanKey() (raw []byte, esc, wide, ok bool) {
+	start := d.i
+	d.i++ // "
+	for {
+		for d.i < len(d.b) && jsonPlain[d.b[d.i]] {
+			d.i++
+		}
+		if d.i >= len(d.b) {
+			return nil, false, false, false
+		}
+		switch c := d.b[d.i]; {
+		case c == '"':
+			d.i++
+			return d.b[start+1 : d.i-1], esc, wide, true
+		case c == '\\':
+			esc = true
+			if !d.skipEscape() {
+				return nil, false, false, false
+			}
+		case c < 0x20:
+			return nil, false, false, false
+		default:
+			wide = true
+			d.i++
+		}
+	}
+}
+
+func (d *jsonReader) skipEscape() bool {
+	d.i++ // \
+	if d.i >= len(d.b) {
+		return false
+	}
+	switch d.b[d.i] {
+	case 'b', 'f', 'n', 'r', 't', '\\', '/', '"':
+		d.i++
+		return true
+	case 'u':
+		if len(d.b)-d.i < 5 {
+			return false
+		}
+		for _, h := range d.b[d.i+1 : d.i+5] {
+			if !('0' <= h && h <= '9' || 'a' <= h && h <= 'f' || 'A' <= h && h <= 'F') {
+				return false
+			}
+		}
+		d.i += 5
+		return true
+	default:
+		return false
+	}
+}
+
+func stopsJSONString(x uint64) bool {
+	const ones, highs = 0x0101010101010101, 0x8080808080808080
+	quote, slash := x^(ones*'"'), x^(ones*'\\')
+	return ((x-ones*0x20)&^x|(quote-ones)&^quote|(slash-ones)&^slash)&highs != 0
+}
+
+func (d *jsonReader) skipStr() bool {
+	d.i++ // "
+	for d.i < len(d.b) {
+		for d.i+8 <= len(d.b) && !stopsJSONString(binary.LittleEndian.Uint64(d.b[d.i:])) {
+			d.i += 8
+		}
+		if d.i >= len(d.b) {
+			return false
+		}
+		c := d.b[d.i]
+		switch {
+		case c == '"':
+			d.i++
+			return true
+		case c == '\\':
+			if !d.skipEscape() {
+				return false
+			}
+		case c < 0x20:
+			return false
+		default:
+			d.i++
+		}
+	}
+	return false
+}
+
+func (d *jsonReader) skipValue(depth int) bool {
+	if d.i >= len(d.b) {
+		return false
+	}
+	switch c := d.b[d.i]; {
+	case c == '{':
+		if depth >= jsonMaxDepth {
+			return false
+		}
+		return d.skipObject(depth + 1)
+	case c == '[':
+		if depth >= jsonMaxDepth {
+			return false
+		}
+		return d.skipArray(depth + 1)
+	case c == '"':
+		return d.skipStr()
+	case c == '-' || '0' <= c && c <= '9':
+		return d.skipNumber()
+	case c == 't':
+		return d.word("true")
+	case c == 'f':
+		return d.word("false")
+	case c == 'n':
+		return d.word("null")
+	default:
+		return false
+	}
+}
+
+func (d *jsonReader) skipObject(depth int) bool {
+	d.i++ // {
+	d.space()
+	if d.i < len(d.b) && d.b[d.i] == '}' {
+		d.i++
+		return true
+	}
+	for {
+		if d.i >= len(d.b) || d.b[d.i] != '"' || !d.skipStr() {
+			return false
+		}
+		d.space()
+		if d.i >= len(d.b) || d.b[d.i] != ':' {
+			return false
+		}
+		d.i++
+		d.space()
+		if !d.skipValue(depth) {
+			return false
+		}
+		d.space()
+		if d.i >= len(d.b) {
+			return false
+		}
+		switch d.b[d.i] {
+		case ',':
+			d.i++
+			d.space()
+		case '}':
+			d.i++
+			return true
+		default:
+			return false
+		}
+	}
+}
+
+func (d *jsonReader) skipArray(depth int) bool {
+	d.i++ // [
+	d.space()
+	if d.i < len(d.b) && d.b[d.i] == ']' {
+		d.i++
+		return true
+	}
+	for {
+		if !d.skipValue(depth) {
+			return false
+		}
+		d.space()
+		if d.i >= len(d.b) {
+			return false
+		}
+		switch d.b[d.i] {
+		case ',':
+			d.i++
+			d.space()
+		case ']':
+			d.i++
+			return true
+		default:
+			return false
+		}
+	}
+}
+
+func (d *jsonReader) skipNumber() bool {
+	digits := func() int {
+		n := 0
+		for d.i < len(d.b) && '0' <= d.b[d.i] && d.b[d.i] <= '9' {
+			d.i++
+			n++
+		}
+		return n
+	}
+	if d.b[d.i] == '-' {
+		d.i++
+	}
+	if d.i >= len(d.b) {
+		return false
+	}
+	switch c := d.b[d.i]; {
+	case c == '0':
+		d.i++
+	case '1' <= c && c <= '9':
+		digits()
+	default:
+		return false
+	}
+	if d.i < len(d.b) && d.b[d.i] == '.' {
+		d.i++
+		if digits() == 0 {
+			return false
+		}
+	}
+	if d.i < len(d.b) && (d.b[d.i] == 'e' || d.b[d.i] == 'E') {
+		d.i++
+		if d.i < len(d.b) && (d.b[d.i] == '+' || d.b[d.i] == '-') {
+			d.i++
+		}
+		if digits() == 0 {
+			return false
+		}
+	}
+	return true
 }

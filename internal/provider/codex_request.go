@@ -122,13 +122,17 @@ func codexAccountHeaders(accountID string) map[string]string {
 func sessionHeaders(h http.Header, body []byte) {
 	h.Del("session_id")
 	h.Del("conversation_id")
-	var v struct {
-		Key string `json:"prompt_cache_key"`
+	key, ok := topStringField(body, "prompt_cache_key")
+	if !ok {
+		var v struct {
+			Key string `json:"prompt_cache_key"`
+		}
+		json.Unmarshal(body, &v)
+		key = v.Key
 	}
-	json.Unmarshal(body, &v)
-	if v.Key != "" {
-		h.Set("session-id", v.Key)
-		h.Set("thread-id", v.Key)
+	if key != "" {
+		h.Set("session-id", key)
+		h.Set("thread-id", key)
 	}
 }
 
