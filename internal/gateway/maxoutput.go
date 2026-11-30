@@ -72,22 +72,23 @@ const defaultMaxTokens = 16384
 // Anthropic's thinking budget, which must be under it, with it. A request
 // that asks for limit or less, or names no limit, goes as it is.
 func withMaxOutput(proto provider.Protocol, body []byte, limit int) []byte {
-	var v struct {
-		MaxTokens           int `json:"max_tokens"`
-		MaxCompletionTokens int `json:"max_completion_tokens"`
-		MaxOutputTokens     int `json:"max_output_tokens"`
-		Thinking            *struct {
-			Type   string `json:"type"`
-			Budget int    `json:"budget_tokens"`
-		} `json:"thinking"`
-		GenerationConfig map[string]any `json:"generationConfig"`
-	}
-	if limit <= 0 || json.Unmarshal(body, &v) != nil {
+	if limit <= 0 {
 		return body
 	}
-	fields := map[string]any{}
+	var fields map[string]any
 	switch proto {
 	case provider.Chat:
+		var v struct {
+			MaxTokens           int `json:"max_tokens"`
+			MaxCompletionTokens int `json:"max_completion_tokens"`
+		}
+		if decodeJSONView(body, &v) != nil {
+			return body
+		}
+		if v.MaxCompletionTokens <= limit && v.MaxTokens <= limit {
+			return body
+		}
+		fields = make(map[string]any, 2)
 		if v.MaxCompletionTokens > limit {
 			fields["max_completion_tokens"] = limit
 		}
@@ -95,13 +96,25 @@ func withMaxOutput(proto provider.Protocol, body []byte, limit int) []byte {
 			fields["max_tokens"] = limit
 		}
 	case provider.Responses:
-		if v.MaxOutputTokens > limit {
-			fields["max_output_tokens"] = limit
+		var v struct {
+			MaxOutputTokens int `json:"max_output_tokens"`
 		}
-	case provider.Anthropic:
-		if v.MaxTokens <= limit {
+		if decodeJSONView(body, &v) != nil || v.MaxOutputTokens <= limit {
 			return body
 		}
+		fields = map[string]any{"max_output_tokens": limit}
+	case provider.Anthropic:
+		var v struct {
+			MaxTokens int `json:"max_tokens"`
+			Thinking  *struct {
+				Type   string `json:"type"`
+				Budget int    `json:"budget_tokens"`
+			} `json:"thinking"`
+		}
+		if decodeJSONView(body, &v) != nil || v.MaxTokens <= limit {
+			return body
+		}
+		fields = make(map[string]any, 2)
 		fields["max_tokens"] = limit
 		if t := v.Thinking; t != nil && t.Type == "enabled" && t.Budget >= limit {
 			if limit-1 >= 1024 {
@@ -112,12 +125,19 @@ func withMaxOutput(proto provider.Protocol, body []byte, limit int) []byte {
 			}
 		}
 	case provider.Gemini:
-		if n, ok := v.GenerationConfig["maxOutputTokens"].(float64); ok && int(n) > limit {
-			v.GenerationConfig["maxOutputTokens"] = limit
-			fields["generationConfig"] = v.GenerationConfig
+		var v struct {
+			GenerationConfig map[string]any `json:"generationConfig"`
 		}
-	}
-	if len(fields) == 0 {
+		if decodeJSONView(body, &v) != nil {
+			return body
+		}
+		n, ok := v.GenerationConfig["maxOutputTokens"].(float64)
+		if !ok || int(n) <= limit {
+			return body
+		}
+		v.GenerationConfig["maxOutputTokens"] = limit
+		fields = map[string]any{"generationConfig": v.GenerationConfig}
+	default:
 		return body
 	}
 	return withFields(body, fields)
