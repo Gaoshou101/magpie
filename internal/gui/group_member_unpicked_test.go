@@ -49,3 +49,69 @@ func TestGroupMemberUncheckedInItsProvider(t *testing.T) {
 		t.Fatal("a/x named directly no longer resolves")
 	}
 }
+
+// A routing group with an active member whose listed model ID ends in [1m]
+// alongside an off provider member must still be ready on the Routing page
+// (#8400), rather than showing both "1 switched off" and "no member ready".
+func TestGroupMemberWith1MSuffixIsReady(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", os.Getenv("HOME"))
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	if err := provider.Save(provider.Provider{
+		ID:        "a",
+		Name:      "A",
+		Key:       "k",
+		Anthropic: "http://127.0.0.1:1",
+		Unlisted:  true,
+		NoModels:  true,
+		Models:    []string{"anthropic.some-model[1m]"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := provider.Save(provider.Provider{
+		ID:     "offp",
+		Name:   "OffP",
+		Key:    "k",
+		Chat:   "http://127.0.0.1:1/v1",
+		Models: []string{"m"},
+		Off:    true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := provider.SaveGroup(provider.Group{
+		ID:      "g1m",
+		Name:    "G1M",
+		Members: []string{"offp/m", "a/anthropic.some-model[1m]"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range groupsState().Groups {
+		if g.ID != "g1m" {
+			continue
+		}
+		if !g.Ready {
+			t.Fatalf("group ready = false, info = %+v", g.Info)
+		}
+		var sawReady, sawOff bool
+		for _, m := range g.Info {
+			switch m.ID {
+			case "a/anthropic.some-model[1m]":
+				sawReady = true
+				if !m.Ready {
+					t.Fatalf("member %s ready = false (%+v)", m.ID, m)
+				}
+			case "offp/m":
+				sawOff = true
+				if !m.ProviderOff {
+					t.Fatalf("member %s providerOff = false (%+v)", m.ID, m)
+				}
+			}
+		}
+		if !sawReady || !sawOff {
+			t.Fatalf("missing expected members in info: sawReady=%v sawOff=%v info=%+v", sawReady, sawOff, g.Info)
+		}
+		return
+	}
+	t.Fatal("group g1m not found in groupsState")
+}

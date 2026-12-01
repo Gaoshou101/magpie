@@ -4314,9 +4314,27 @@ func entryIn(entries []Entry, id string) (Entry, bool) {
 // provider/model ids into agents' configs, so a bare one is the user's.
 // A group's id resolves to its first member.
 func Resolve(id string) (Provider, string, bool) {
+	// Check an exact exposed model (including one whose listed id ends in
+	// [1m], #8400) before stripping Claude Code's 1M window mark.
+	raw := ThroughSelf(strings.TrimSpace(id))
+	if !IsGroupRef(raw) && strings.HasSuffix(raw, "[1m]") {
+		entries := providerEntries()
+		for i := range entries {
+			if e := &entries[i]; e.ID == raw {
+				return *e.Provider, e.Model, true
+			}
+		}
+		if !strings.Contains(raw, "/") {
+			for i := range entries {
+				if e := &entries[i]; e.Model == raw {
+					return *e.Provider, e.Model, true
+				}
+			}
+		}
+	}
 	// Claude Code's mark for a model with a 1M window; it drops it before
 	// asking, but a value in its settings still has it
-	id = ThroughSelf(strings.TrimSuffix(strings.TrimSpace(id), "[1m]"))
+	id = ThroughSelf(strings.TrimSuffix(raw, "[1m]"))
 	if IsGroupRef(id) {
 		// the groups' entries first: Catalog copies every entry, and was
 		// built for each group an agent's settings name (the window's drift

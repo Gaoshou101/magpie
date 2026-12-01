@@ -161,3 +161,103 @@ func TestUnservedGroupsSayWhy(t *testing.T) {
 		})
 	}
 }
+
+// A model whose own listed ID ends in [1m] (such as a custom Anthropic
+// model anthropic.some-model[1m]) is served in a routing group, as a
+// fallback and directly (#8400): ResolveRoute, Unpicked and Resolve must not
+// strip [1m] before checking what the provider actually serves.
+func TestResolveRouteKeepsListed1MSuffix(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+
+	if err := Save(Provider{
+		ID:        "a",
+		Name:      "A",
+		Key:       "k",
+		Anthropic: "http://127.0.0.1:1",
+		Unlisted:  true,
+		NoModels:  true,
+		Models:    []string{"anthropic.some-model[1m]"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(Provider{
+		ID:     "fb",
+		Name:   "FB",
+		Key:    "k",
+		Chat:   "http://127.0.0.1:1/v1",
+		Models: []string{"plain"},
+		Fallback: []string{
+			"a/anthropic.some-model[1m]",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveGroup(Group{
+		ID:      "g",
+		Name:    "G",
+		Members: []string{"a/anthropic.some-model[1m]"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if p, m, ok := ResolveRoute("a/anthropic.some-model[1m]"); !ok || p.ID != "a" || m != "anthropic.some-model[1m]" {
+		t.Errorf("ResolveRoute exact = %s %q %v, want a anthropic.some-model[1m] true", p.ID, m, ok)
+	}
+	if p, m, ok := ResolveRoute("a/Anthropic.Some-Model[1m]"); !ok || p.ID != "a" || m != "anthropic.some-model[1m]" {
+		t.Errorf("ResolveRoute case-folded = %s %q %v, want a anthropic.some-model[1m] true", p.ID, m, ok)
+	}
+	if pid, unpicked := Unpicked("a/anthropic.some-model[1m]"); unpicked {
+		t.Errorf("Unpicked exact = %q %v, want false", pid, unpicked)
+	}
+	if p, m, ok := Resolve("a/anthropic.some-model[1m]"); !ok || p.ID != "a" || m != "anthropic.some-model[1m]" {
+		t.Errorf("Resolve exact = %s %q %v, want a anthropic.some-model[1m] true", p.ID, m, ok)
+	}
+	if p, m, ok := Resolve("anthropic.some-model[1m]"); !ok || p.ID != "a" || m != "anthropic.some-model[1m]" {
+		t.Errorf("Resolve bare = %s %q %v, want a anthropic.some-model[1m] true", p.ID, m, ok)
+	}
+	fb, err := Find("fb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ms := FallbackModels(*fb); len(ms) != 1 || ms[0].Provider.ID != "a" || ms[0].Model != "anthropic.some-model[1m]" {
+		t.Errorf("FallbackModels = %+v, want [a/anthropic.some-model[1m]]", ms)
+	}
+
+	// Unchecking the [1m] model in its provider still marks it unpicked in
+	// ResolveRoute and Unpicked.
+	if err := SetModels("a", []string{"other"}); err != nil {
+		t.Fatal(err)
+	}
+	if p, m, ok := ResolveRoute("a/anthropic.some-model[1m]"); ok {
+		t.Errorf("ResolveRoute after uncheck = %s %q %v, want false", p.ID, m, ok)
+	}
+	if pid, unpicked := Unpicked("a/anthropic.some-model[1m]"); !unpicked || pid != "a" {
+		t.Errorf("Unpicked after uncheck = %q %v, want a true", pid, unpicked)
+	}
+
+	// A model listed without [1m] still accepts Claude Code's [1m] mark on
+	// Resolve and Unpicked, while ResolveRoute keeps matching group/served
+	// rules (unpicked when the provider's picks lack [1m]).
+	if err := Save(Provider{
+		ID:     "c",
+		Name:   "C",
+		Key:    "k",
+		Chat:   "http://127.0.0.1:1/v1",
+		Models: []string{"claude-opus-5-5"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if p, m, ok := Resolve("c/claude-opus-5-5[1m]"); !ok || p.ID != "c" || m != "claude-opus-5-5" {
+		t.Errorf("Resolve Claude [1m] mark = %s %q %v, want c claude-opus-5-5 true", p.ID, m, ok)
+	}
+	if pid, unpicked := Unpicked("c/claude-opus-5-5[1m]"); unpicked {
+		t.Errorf("Unpicked Claude [1m] mark = %q %v, want false", pid, unpicked)
+	}
+	if p, m, ok := ResolveRoute("c/claude-opus-5-5[1m]"); ok {
+		t.Errorf("ResolveRoute on unserved [1m] = %s %q %v, want false", p.ID, m, ok)
+	}
+}

@@ -1701,10 +1701,12 @@ func listedSpelling(entries []Entry, pid, m string) string {
 // ResolveRoute is Resolve for a model a route names, a routing group's
 // member or a provider's fallback, as routing reaches it: not one the
 // user unchecked (unpicked). A request naming the model itself goes by
-// Resolve, which still takes it.
+// Resolve, which still takes it. Unlike Resolve, group members and
+// fallbacks keep any trailing [1m] as part of the model id (#8400),
+// matching membersFound and CLI servedEntry.
 func ResolveRoute(id string) (Provider, string, bool) {
 	entries := providerEntries()
-	p, m, ok := resolveIn(entries, ThroughSelf(strings.TrimSuffix(strings.TrimSpace(id), "[1m]")))
+	p, m, ok := resolveIn(entries, ThroughSelf(strings.TrimSpace(id)))
 	// one pass for the one model, not a map of every entry (entriesBy):
 	// a request asks it for each fallback it may go to
 	find := func(pid, model string) int {
@@ -1731,10 +1733,6 @@ func ResolveRoute(id string) (Provider, string, bool) {
 // others (JNDliuliuM on X: Codex CLI still on it after a restart).
 func Unpicked(id string) (pid string, ok bool) {
 	entries := providerEntries()
-	p, m, found := resolveIn(entries, ThroughSelf(strings.TrimSuffix(strings.TrimSpace(id), "[1m]")))
-	if !found {
-		return "", false
-	}
 	find := func(pid, model string) int {
 		for i := range entries {
 			if entries[i].Provider.ID == pid && entries[i].Model == model {
@@ -1743,8 +1741,18 @@ func Unpicked(id string) (pid string, ok bool) {
 		}
 		return -1
 	}
-	if !unpicked(find, p, m) {
+	raw := ThroughSelf(strings.TrimSpace(id))
+	p, m, found := resolveIn(entries, raw)
+	if !found {
 		return "", false
+	}
+	if !unpicked(find, p, listedSpelling(entries, p.ID, m)) {
+		return "", false
+	}
+	if trimmed, has1M := strings.CutSuffix(raw, "[1m]"); has1M {
+		if tp, tm, tf := resolveIn(entries, trimmed); tf && !unpicked(find, tp, listedSpelling(entries, tp.ID, tm)) {
+			return "", false
+		}
 	}
 	return p.ID, true
 }
