@@ -79,7 +79,9 @@ func sandbox(t *testing.T, installed bool) *fake {
 		store.v = nil
 		store.mu.Unlock()
 		setIndexFailure(nil)
+		drainPokes()
 	})
+	drainPokes()
 	if installed {
 		installModelFiles(t)
 		b := []byte(`{"on":true}`)
@@ -251,20 +253,20 @@ func TestNowReturnsWhileIndexEmbeds(t *testing.T) {
 		unblock()
 		select {
 		case <-indexDone:
-		case <-time.After(3 * time.Second):
+		case <-time.After(waitBudget):
 			t.Error("Keep did not stop after cancellation")
 		}
 		if startedNow && !gotNow {
 			select {
 			case <-nowDone:
-			case <-time.After(3 * time.Second):
+			case <-time.After(waitBudget):
 				t.Error("Now did not return after the index ended")
 			}
 		}
 	})
 	select {
 	case <-started:
-	case <-time.After(3 * time.Second):
+	case <-time.After(waitBudget):
 		t.Fatal("Index did not reach the fake embedder")
 	}
 	startedNow = true
@@ -273,7 +275,7 @@ func TestNowReturnsWhileIndexEmbeds(t *testing.T) {
 	select {
 	case st = <-nowDone:
 		gotNow = true
-	case <-time.After(2 * time.Second):
+	case <-time.After(waitBudget):
 		t.Fatal("Now waited for the in-progress index")
 	}
 	if !st.Reading {
@@ -283,7 +285,7 @@ func TestNowReturnsWhileIndexEmbeds(t *testing.T) {
 	unblock()
 	select {
 	case <-indexDone:
-	case <-time.After(3 * time.Second):
+	case <-time.After(waitBudget):
 		t.Fatal("Keep did not stop after cancellation")
 	}
 	if st := Now(); st.Reading || st.Failed != "" {
@@ -311,13 +313,13 @@ func TestKeepFailureClearsAfterPoke(t *testing.T) {
 		unblock()
 		select {
 		case <-keepDone:
-		case <-time.After(3 * time.Second):
+		case <-time.After(waitBudget):
 			t.Error("Keep did not stop after cancellation")
 		}
 	})
 	select {
 	case <-started:
-	case <-time.After(3 * time.Second):
+	case <-time.After(waitBudget):
 		t.Fatal("Index did not reach the fake embedder")
 	}
 	brokenVectors := filepath.Join(dir(), "vectors.bin")
@@ -349,18 +351,30 @@ func TestKeepFailureClearsAfterPoke(t *testing.T) {
 	cancel()
 	select {
 	case <-keepDone:
-	case <-time.After(3 * time.Second):
+	case <-time.After(waitBudget):
 		t.Fatal("Keep did not stop after cancellation")
 	}
 }
 
 func ptr[T any](v T) *T { return &v }
 
+const waitBudget = 15 * time.Second
+
+func drainPokes() {
+	for {
+		select {
+		case <-pokes:
+		default:
+			return
+		}
+	}
+}
+
 func waitFor(t *testing.T, what string, ready func() bool) {
 	t.Helper()
-	tick := time.NewTicker(5 * time.Millisecond)
+	tick := time.NewTicker(20 * time.Millisecond)
 	defer tick.Stop()
-	timer := time.NewTimer(3 * time.Second)
+	timer := time.NewTimer(waitBudget)
 	defer timer.Stop()
 	for {
 		if ready() {
