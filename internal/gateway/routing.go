@@ -1657,9 +1657,10 @@ func (s *Server) restAfterMarked(c candidate, status int, header http.Header, bo
 	now := time.Now()
 	d := fallbackCooldown
 	why := failureOf(c, status, body)
-	if imageSizeLimitRefused(status, body) {
-		// The provider is fine for smaller images; only this request's image
-		// exceeds its limit, so a group may try a sibling without cooling it.
+	if imageSizeLimitRefused(status, body) || imageURLCountRefused(status, body) {
+		// The provider is fine for requests within its image-size or
+		// remote image-URL count cap; only this request exceeds it, so a
+		// group may try a sibling without cooling it.
 		return Rest{Why: why, Status: status, By: "off", Until: now}
 	}
 	if why == failOther && azureSuspended(c, status) {

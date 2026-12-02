@@ -2025,6 +2025,22 @@ func imageSizeLimitRefused(status int, body []byte) bool {
 	return imageSizeLimitWords.MatchString(provider.VendorWords(body))
 }
 
+// imageURLCountWords are an upstream's per-request limit on how many remote
+// image URLs it fetches (e.g. Command Code's "This request names 11 https
+// image URLs; at most 8 are fetched per request.", #8554), which a sibling
+// provider may take without cooling this member.
+var imageURLCountWords = lazyre.New(`(?i)\bthis request names \d+ https? image urls; at most \d+ are fetched per request\b|\bhttps? image urls\b[^.!?\r\n]{0,40}\bat most \d+ are fetched per request\b`)
+
+// imageURLCountRefused identifies an upstream remote image-URL count cap
+// that a sibling provider in a routing group may accept without cooling
+// this member. Context overflows keep their existing path.
+func imageURLCountRefused(status int, body []byte) bool {
+	if status != http.StatusBadRequest && status != http.StatusUnprocessableEntity || tooLong(status, string(wordsOf(body))) {
+		return false
+	}
+	return imageURLCountWords.MatchString(provider.VendorWords(body))
+}
+
 // promptRefused says a vendor answered with that refusal: the agent's
 // prompt, not the account, is at fault.
 func promptRefused(status int, body []byte) bool {
@@ -2317,9 +2333,9 @@ func retryable(status int, body []byte) bool {
 		// (#7774); riskRefused keeps sibling accounts of the same
 		// provider out
 		return true
-	case imageSizeLimitRefused(status, body):
-		// An upstream image-size cap is specific to this member: a sibling
-		// may accept the same image without resting this one.
+	case imageSizeLimitRefused(status, body), imageURLCountRefused(status, body):
+		// An upstream image-size or remote image-URL count cap is specific to
+		// this member: a sibling may accept the request without resting this one.
 		return true
 	case status >= 400 && status < 500 && failure(status, raw) == failCredit:
 		// out of credit, as failure reads it, whatever the status: another

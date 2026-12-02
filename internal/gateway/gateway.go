@@ -5991,11 +5991,11 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			small, smallW = elsewhereWeighed(small, smallW, c)
 			last = i == len(cands)-1
 		}
-		if !hw.passing && !hw.refused && hw.failed() && imageSizeLimitRefused(hw.code(), hw.errBody()) {
-			// the image is over this model's size cap (#7870): the
-			// provider's other accounts hold the same cap for that model,
-			// so none of them is sent it; another member is asked, and
-			// nobody rests (restAfterMarked)
+		if !hw.passing && !hw.refused && hw.failed() && (imageSizeLimitRefused(hw.code(), hw.errBody()) || imageURLCountRefused(hw.code(), hw.errBody())) {
+			// the image is over this model's size cap (#7870) or remote
+			// image-URL count cap (#8554): the provider's other accounts
+			// hold the same cap for that model, so none of them is sent it;
+			// another member is asked, and nobody rests (restAfterMarked)
 			cands = append(cands[:i+1:i+1], notMates(cands[i+1:], c)...)
 			busyNow = slices.DeleteFunc(busyNow, func(b busyTry) bool { return b.c.p.ID == c.p.ID && b.c.model == c.model })
 			last = i == len(cands)-1
