@@ -4943,7 +4943,12 @@ func streamEvent(ev []byte) (kind, status int, msg string) {
 				if k == "role" || x == nil || x == "" {
 					continue
 				}
-				if k != "reasoning_content" && k != "reasoning" {
+				// reasoning_text (Copilot's Gemini, #7959), reasoning_opaque
+				// and reasoning_details think too: taken for content, a turn
+				// that only thought and then ended finish_reason:"error"
+				// leaked to the agent with a 200, the hold spoke, and the
+				// group never failed over (#8911)
+				if k != "reasoning_content" && k != "reasoning" && k != "reasoning_text" && k != "reasoning_opaque" && k != "reasoning_details" {
 					return eventContent, 0, ""
 				}
 				thinks = true
