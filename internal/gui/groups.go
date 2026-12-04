@@ -791,7 +791,9 @@ func groupRoutes(mux *http.ServeMux) {
 				// moves an agent set to one to its model
 				moved, err = agent.Reseat(func() error { return provider.DeleteGroups(body.IDs) })
 			} else {
-				err = provider.DeleteGroup(in.ID)
+				// one by its id alone, as the editor's Remove does, moves the
+				// agents on it as the batch delete does (#8913)
+				moved, err = agent.Reseat(func() error { return provider.DeleteGroup(in.ID) })
 			}
 		case "show":
 			err = provider.ShowGroup(in.ID)
