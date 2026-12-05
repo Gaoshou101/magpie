@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -17,6 +18,9 @@ import (
 // something) is an error and is never opened a second time; one not
 // running is nothing to do.
 func TestAgyAppQuitOnMac(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the bundle paths are built with filepath, so a Windows run spells them with \\ and the stub's / never matches (#9065)")
+	}
 	home := restartSandbox(t)
 	apps := filepath.Join(home, "Applications")
 	bundle := macApp(t, apps, "Antigravity.app", "com.google.antigravity", "Electron")
