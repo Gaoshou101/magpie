@@ -284,3 +284,75 @@ func TestHostOfKept(t *testing.T) {
 		t.Errorf("an unparsable URL's host = %q", h)
 	}
 }
+
+// A partner preset's key (apikey.fan, #9189): its balance is probed the
+// same as a relay's, though a partner's preset is not in the built-ins.
+func TestPartnerPresetFindsItsBalance(t *testing.T) {
+	probeSandbox(t)
+	var asked atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/usage" {
+			asked.Add(1)
+			w.Write([]byte(`{"remaining":88.5,"unit":"USD"}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	restore := PartnersForTest([]Partner{{PresetDef: PresetDef{ID: "apikeyfan", Name: "APIKEY.FAN", Website: srv.URL, Kind: KindPartner}}})
+	defer restore()
+	p := Provider{ID: "apikeyfan-test", Name: "APIKEY.FAN", Preset: "apikeyfan", Chat: srv.URL + "/v1", Anthropic: srv.URL, Key: "sk-partner"}
+	if err := Save(p); err != nil {
+		t.Fatal(err)
+	}
+	amount, ok, err := Balance(context.Background(), p)
+	if err != nil || !ok || amount != "$88.50" {
+		t.Fatalf("balance = %q %v %v, want $88.50", amount, ok, err)
+	}
+	if n := asked.Load(); n < 1 {
+		t.Errorf("/v1/usage asked %d times, want at least once", n)
+	}
+	if u, field := BalanceQuery(p); u != srv.URL+"/v1/usage" || field != "$remaining" {
+		t.Errorf("query = %q %q", u, field)
+	}
+	cards := KeyBalances(context.Background())
+	if len(cards) != 1 || cards[0].Provider != "apikeyfan-test" || cards[0].Balance != "$88.50" {
+		t.Fatalf("cards = %+v", cards)
+	}
+}
+
+// A partner's probe (#9189) carries the key like a relay's: a cross-origin
+// redirect is not followed, so no credential reaches the host it named,
+// and the query itself is asked only where the provider's own bases are.
+func TestPartnerPresetProbeKeepsItsKeyAtHome(t *testing.T) {
+	probeSandbox(t)
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("credential-bearing request reached %s%s", r.Host, r.URL.Path)
+	}))
+	defer elsewhere.Close()
+	var asked atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/usage" {
+			asked.Add(1)
+			w.Write([]byte(`{"remaining":88.5,"unit":"USD"}`))
+			return
+		}
+		http.Redirect(w, r, elsewhere.URL+"/stolen", http.StatusFound)
+	}))
+	defer srv.Close()
+	restore := PartnersForTest([]Partner{{PresetDef: PresetDef{ID: "apikeyfan", Name: "APIKEY.FAN", Website: srv.URL, Kind: KindPartner}}})
+	defer restore()
+	p := Provider{ID: "apikeyfan-redir", Name: "APIKEY.FAN", Preset: "apikeyfan", Chat: srv.URL + "/v1", Anthropic: srv.URL, Key: "sk-partner-secret"}
+	if err := Save(p); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := Balance(context.Background(), p); err != nil || !ok {
+		t.Fatalf("balance = %v %v, want found", ok, err)
+	}
+	if n := asked.Load(); n < 1 {
+		t.Errorf("the provider's own /v1/usage was asked %d times, want at least once", n)
+	}
+	if u, _, _ := BalanceFound(p); u != srv.URL+"/v1/usage" {
+		t.Errorf("found = %q, want the provider's own query", u)
+	}
+}

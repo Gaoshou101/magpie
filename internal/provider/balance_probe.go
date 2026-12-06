@@ -159,6 +159,12 @@ func relayPreset(id string) bool {
 			return d.Kind == KindRelay || d.Kind == KindPartner
 		}
 	}
+	// a partner's preset isn't among the built-ins: it comes from the
+	// partners feed (partnerPreset), so look there before giving up
+	// (#9189)
+	if d := partnerPreset(id); d != nil {
+		return d.Kind == KindPartner
+	}
 	return false
 }
 
