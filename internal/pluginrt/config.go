@@ -19,6 +19,7 @@ import (
 	"github.com/yetone/magpie/internal/beat"
 	"github.com/yetone/magpie/internal/filelock"
 	"github.com/yetone/magpie/internal/filememo"
+	"github.com/yetone/magpie/internal/steady"
 )
 
 // plugins.yml says which built-in plugins are on, and each one's config:
@@ -82,7 +83,7 @@ var (
 // default layers alone. One that can't be read or doesn't parse is an
 // error, never an empty file.
 func Load() (File, bool, error) {
-	b, err := os.ReadFile(Path())
+	b, err := steady.ReadFile(Path())
 	if errors.Is(err, os.ErrNotExist) {
 		return File{}, false, nil
 	}
@@ -298,28 +299,12 @@ func write(f File) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	if old, err := os.ReadFile(path); err == nil {
-		if err := os.WriteFile(path+".bak", old, 0o600); err != nil {
+	if old, err := steady.ReadFile(path); err == nil {
+		if err := steady.WriteFile(path+".bak", old, 0o600); err != nil {
 			return fmt.Errorf("keeping %s before writing it: %w", path, err)
 		}
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".plugins.yml-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(b); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
+	return steady.WriteFile(path, b, 0o600)
 }
 
 var (
@@ -365,7 +350,7 @@ func KeepFresh(ctx context.Context, every func() time.Duration, also ...string) 
 	stamp := func() string {
 		var b strings.Builder
 		for _, p := range files {
-			if fi, err := os.Stat(p); err == nil {
+			if fi, err := steady.Stat(p); err == nil {
 				fmt.Fprintf(&b, "%d/%d;", fi.ModTime().UnixNano(), fi.Size())
 			} else {
 				b.WriteString("-;")
@@ -378,9 +363,10 @@ func KeepFresh(ctx context.Context, every func() time.Duration, also ...string) 
 		// taken before the look, so a write made during it isn't missed
 		written := filememo.Written()
 		if now := stamp(); now != last {
-			last = now
 			if _, err := Refresh(); err != nil {
 				log.Printf("plugins: %v", err)
+			} else {
+				last = now
 			}
 		}
 		// a write of this process's is looked at once made; every only

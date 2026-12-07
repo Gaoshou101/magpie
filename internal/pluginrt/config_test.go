@@ -220,3 +220,51 @@ func TestKeepFreshFollowsPluginsYml(t *testing.T) {
 	}
 	wait(1)
 }
+
+// #9290: when Refresh fails to read plugins.yml (e.g. Windows sharing violation
+// on a concurrent read/rename), KeepFresh must not record that file stamp as
+// applied, or subsequent ticks see stamp == last and stop retrying forever.
+func TestKeepFreshRetriesAfterUnreadablePluginsYml(t *testing.T) {
+	home(t)
+	defMu.Lock()
+	def = nil
+	defMu.Unlock()
+	t.Cleanup(func() { defMu.Lock(); def = nil; defMu.Unlock() })
+	var applied atomic.Int32
+	Register(Manifest{ID: "retry-test", Apply: func(c *Ctx) error {
+		applied.Add(1)
+		c.OnDispose(func() { applied.Add(-1) })
+		return nil
+	}})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { KeepFresh(ctx, func() time.Duration { return 10 * time.Millisecond }); close(done) }()
+	defer func() { cancel(); <-done; Set("retry-test", false); Refresh() }()
+
+	wait := func(want int32) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for applied.Load() != want && time.Now().Before(deadline) {
+			time.Sleep(5 * time.Millisecond)
+		}
+		if got := applied.Load(); got != want {
+			t.Fatalf("applied = %d, want %d", got, want)
+		}
+	}
+	wait(1)
+
+	if err := os.MkdirAll(filepath.Dir(Path()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(Path(), []byte("preset: all\nplugins:\n  - id: retry-test\n    enabled: false\n"), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(Path(), 0o600) })
+
+	// Let KeepFresh observe the new stamp and fail Refresh on the unreadable file.
+	time.Sleep(60 * time.Millisecond)
+	if err := os.Chmod(Path(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wait(0)
+}
