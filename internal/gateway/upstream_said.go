@@ -178,7 +178,7 @@ func refusalTold(p provider.Provider, model string, status int, reqID, why strin
 	if i := strings.IndexByte(code, ' '); i > 0 {
 		code = code[:i]
 	}
-	line := p.Name + ": " + words
+	line := nameOnce(p, words)
 	if named := upstreamNamed(status, code, reqID, words); named != "" {
 		line += " (" + named + ")"
 	}

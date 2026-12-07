@@ -162,3 +162,72 @@ func TestPluginAdviceToldOnMagpiesLine(t *testing.T) {
 		t.Errorf("not a plugin's:\n got %q\nwant %q", got, want)
 	}
 }
+
+// #9308: a plugin or relay whose refusal words already start with
+// "<Provider>: " (or "<Provider>:") names the provider once, not twice,
+// on both refusalTold directly and a full gateway request.
+func TestRefusalToldWithProviderPrefixSaysItOnce(t *testing.T) {
+	p := provider.Provider{ID: "autoclaw", Name: "AutoClaw"}
+	for _, tc := range []struct {
+		name   string
+		why    string
+		plugin bool
+		want   string
+	}{
+		{
+			name:   "plugin with space and advice",
+			why:    "safety filter: content_policy_rejected — AutoClaw: blocked by upstream — start a new session",
+			plugin: true,
+			want:   "AutoClaw: blocked by upstream (HTTP 400, content_policy_rejected)\nmagpie: m refused this request (safety filter: content_policy_rejected) via AutoClaw — start a new session",
+		},
+		{
+			name:   "plugin without space",
+			why:    "safety filter: content_policy_rejected — AutoClaw:blocked by upstream — start a new session",
+			plugin: true,
+			want:   "AutoClaw:blocked by upstream (HTTP 400, content_policy_rejected)\nmagpie: m refused this request (safety filter: content_policy_rejected) via AutoClaw — start a new session",
+		},
+		{
+			name:   "non-plugin with prefix",
+			why:    "safety filter: content_filter — AutoClaw: content blocked",
+			plugin: false,
+			want:   "AutoClaw: content blocked (HTTP 400, content_filter)",
+		},
+		{
+			name:   "similar prefix still named",
+			why:    "safety filter: content_filter — AutoClaw-ish: content blocked",
+			plugin: true,
+			want:   "AutoClaw: AutoClaw-ish: content blocked (HTTP 400, content_filter)\nmagpie: m refused this request (safety filter: content_filter) via AutoClaw",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := refusalTold(p, "m", 400, "", tc.why, tc.plugin)
+			if tc.plugin {
+				if got != tc.want {
+					t.Fatalf("refusalTold = %q, want %q", got, tc.want)
+				}
+			} else if !strings.HasPrefix(got, tc.want+"\nmagpie: ") {
+				t.Fatalf("refusalTold = %q, want prefix %q", got, tc.want)
+			}
+		})
+	}
+
+	// End-to-end through the gateway handler on a safety-filter refusal
+	// whose vendor message already begins with "<Provider>: ".
+	for _, ask := range toldAsks {
+		t.Run("e2e/"+ask.name, func(t *testing.T) {
+			fresh(t)
+			f := &scripted{replies: []reply{{400, "application/json", `{"error":{"type":"content_filter","code":"content_policy_rejected","message":"F: blocked by safety policy"}}`}}}
+			scriptedOn(t, "f", provider.Chat, f)
+			code, out := sendTo(New(), ask.path, ask.body)
+			if code != refusedStatus {
+				t.Fatalf("status = %d, want %d: %s", code, refusedStatus, out)
+			}
+			if strings.Contains(out, "F: F:") {
+				t.Fatalf("provider name duplicated in refusal response:\n%s", out)
+			}
+			if !strings.Contains(out, inJSON("F: blocked by safety policy (HTTP 400, content_policy_rejected)\nmagpie: m refused this request (safety filter: content_policy_rejected) via F")) {
+				t.Fatalf("unexpected refusal response:\n%s", out)
+			}
+		})
+	}
+}
