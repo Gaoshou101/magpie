@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"errors"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -116,4 +117,85 @@ func TestShellInstallerNeedsCurl(t *testing.T) {
 	if !shellInstallerRuns() {
 		t.Fatal("the shell installer doesn't run with bash and curl")
 	}
+}
+
+// a download-first pipeline that fails inside curl kept bash's exit 0, so
+// the sign-in said the installer "finished, but magpie can't find it" and
+// hid the download error (bad proxy, DNS, timeout) behind a wrong hint at
+// the CLI's whereabouts (#9528, davidche1116)
+func TestShellInstallerDownloadFailureIsReported(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the shell installer is for macOS and Linux")
+	}
+	// a curl stand-in instead of the real one: no network, and the exit
+	// code the assertion sees is provably curl's
+	bin := t.TempDir()
+	testenv.Program(t, filepath.Join(bin, "curl"), "#!/bin/sh\necho \"curl: (7) Failed to connect\" >&2\nexit 7\n")
+	t.Setenv("PATH", bin+string(filepath.ListSeparator)+os.Getenv("PATH"))
+	c := agentCLI{Name: "Probe CLI", sh: "curl -fsS https://cli.example.invalid/install.sh | bash"}
+	out, err := runInstaller(context.Background(), c)
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) || ee.ExitCode() != 7 {
+		t.Fatalf("curl's exit should surface, got %v (output %q)", err, out)
+	}
+	if !strings.Contains(string(out), "curl: (7) Failed to connect") {
+		t.Fatalf("the download's error output should be kept: %q", out)
+	}
+}
+
+// an installer that exits 0 without leaving its CLI behind keeps its last
+// diagnostic line in the "can't find it" error, so a download failure the
+// installer itself swallowed isn't reported as a bare path problem
+func TestInstallCLIMissingKeepsDiagnostics(t *testing.T) {
+	claudeHome(t)
+	oldExe := GrokExecutable
+	GrokExecutable = func() string { return "" }
+	t.Cleanup(func() { GrokExecutable = oldExe })
+	oldRun := runInstaller
+	runInstaller = func(ctx context.Context, c agentCLI) ([]byte, error) {
+		return []byte("install.sh: connection to x.ai timed out after 30000 ms\n"), nil
+	}
+	t.Cleanup(func() { runInstaller = oldRun })
+
+	err := installCLI(context.Background(), mustCLI(t, "grok"))
+	if err == nil {
+		t.Fatal("an install that left no CLI should fail")
+	}
+	if !strings.Contains(err.Error(), "connection to x.ai timed out") {
+		t.Fatalf("the error should keep the installer's diagnostic line: %v", err)
+	}
+	if !strings.Contains(err.Error(), "install it yourself") {
+		t.Fatalf("the error should still tell how to install by hand: %v", err)
+	}
+}
+
+// compatibility: an installer that exits 0 with no output and no CLI still
+// gets the bare "finished, but can't find it" error
+func TestInstallCLIMissingBareErrorUnchanged(t *testing.T) {
+	claudeHome(t)
+	oldExe := GrokExecutable
+	GrokExecutable = func() string { return "" }
+	t.Cleanup(func() { GrokExecutable = oldExe })
+	oldRun := runInstaller
+	runInstaller = func(ctx context.Context, c agentCLI) ([]byte, error) {
+		return nil, nil
+	}
+	t.Cleanup(func() { runInstaller = oldRun })
+
+	err := installCLI(context.Background(), mustCLI(t, "grok"))
+	if err == nil || !strings.Contains(err.Error(), "installer finished, but magpie can't find it") {
+		t.Fatalf("the bare missing-CLI error changed: %v", err)
+	}
+	if strings.Contains(err.Error(), "()") {
+		t.Fatalf("an empty diagnostic leaked into the error: %v", err)
+	}
+}
+
+func mustCLI(t *testing.T, agent string) agentCLI {
+	t.Helper()
+	c, ok := cliFor(agent)
+	if !ok {
+		t.Fatalf("no CLI for %q", agent)
+	}
+	return c
 }

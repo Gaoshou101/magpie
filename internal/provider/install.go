@@ -97,7 +97,11 @@ var runInstaller = func(ctx context.Context, c agentCLI) ([]byte, error) {
 		cmd = proc.CommandContext(ctx, "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "-")
 		cmd.Stdin = strings.NewReader(c.ps + "\n")
 	} else {
-		cmd = proc.CommandContext(ctx, "bash", "-c", c.sh)
+		// a download-first pipeline like "curl -fsSL <url> | bash" without
+		// pipefail reports the last command's exit: curl failing (bad proxy,
+		// DNS, timeout) left bash with 0, and the sign-in went on to blame
+		// the CLI's whereabouts instead of the failed download
+		cmd = proc.CommandContext(ctx, "bash", "-c", "set -o pipefail; "+c.sh)
 	}
 	cmd.Dir, _ = os.UserHomeDir()
 	cmd.Env = netproxy.Env(nil)
@@ -224,6 +228,16 @@ func installCLI(ctx context.Context, c agentCLI) error {
 			return errorf("installing %s failed (%s); install it yourself, then sign in again", c.Name, msg)
 		}
 		return errorf("installing %s failed (%s); install it yourself with `%s`, then sign in again", c.Name, msg, manual)
+	}
+	// with pipefail the failed download now lands in err, but keep the
+	// diagnostics on the exit-0 path too (native installers, PowerShell):
+	// "finished but can't find it" without the installer's own error sends
+	// users looking at paths and mounts instead of the failed download
+	if diag := lastLine(out); diag != "" {
+		if manual == "" {
+			return errorf("the %s installer finished, but magpie can't find it (%s); install it yourself, then sign in again", c.Name, diag)
+		}
+		return errorf("the %s installer finished, but magpie can't find it (%s); install it yourself with `%s`, then sign in again", c.Name, diag, manual)
 	}
 	if manual == "" {
 		return errorf("the %s installer finished, but magpie can't find it; install it yourself, then sign in again", c.Name)
