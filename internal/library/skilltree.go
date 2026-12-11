@@ -3,6 +3,7 @@ package library
 import (
 	"context"
 	"crypto/sha1"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -326,8 +327,19 @@ func fetchBlob(ctx context.Context, c *http.Client, src Source, path, sha, dst s
 	if err != nil {
 		return err
 	}
-	// git's own hash of a file: "blob <size>\x00" and its bytes
-	h := sha1.New()
+	// git's own hash of a file: "blob <size>\x00" and its bytes, in the
+	// repository's object format: a tree entry's name is 40 hex digits in
+	// a SHA-1 repository, 64 in a SHA-256 one (#9770), as davsync's
+	// gitFormatOf tells apart
+	var h interface {
+		Write([]byte) (int, error)
+		Sum([]byte) []byte
+	}
+	if len(sha) == 64 {
+		h = sha256.New()
+	} else {
+		h = sha1.New()
+	}
 	body, err := io.ReadAll(io.LimitReader(counted{ctx, resp.Body}, maxFetch+1))
 	if err != nil && ctx.Err() == nil {
 		err = partway(err)
