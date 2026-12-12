@@ -2621,7 +2621,7 @@ func elsewhereWeighed(left []candidate, w []Weighed, c candidate) ([]candidate, 
 // that failed this way: the vendor was busy, out of quota or failing, or
 // this key or provider can't serve it — not the request itself at fault.
 func retryable(status int, body []byte) bool {
-	if bodyArrivalTimeout(status, body) {
+	if bodyArrivalTimeout(status, body) || commandCodeRejected(status, body) {
 		return true
 	}
 	raw := body
@@ -3052,6 +3052,35 @@ var longestPause = 8 * time.Second
 // each pause after is twice the one before.
 var retryPause = time.Second
 
+// commandCodeRejectedMessage is Command Code Plan's one-try refusal of a
+// large turn, with no code and no field named: the same conversation, asked
+// again a minute later at the same size, answers 200 (X-SCI-TECH, #9908).
+// The words name nothing, so no reader of failure() matches them, and a try
+// the upstream turned away once ends the turn. A retry that answers 200 is
+// the only fact there is, so the same one is tried again, as Command Code's
+// upload timeout is (bodyArrivalTimeout, #9146).
+//
+// The vendor says it without a name of its own: the "Command Code Plan: "
+// a try's trace shows is magpie's, added when it is told (nameOnce). The
+// message is read whole and exact, the way bodyArrivalTimeout reads Command
+// Code's (#9146): a body that only quotes the words in another field, or a
+// vendor whose refusal says something else, isn't retried.
+const commandCodeRejectedMessage = "The provider rejected this request (type: invalid_request_error)."
+
+// commandCodeRejected says status and body are that refusal, whole and
+// exact.
+func commandCodeRejected(status int, body []byte) bool {
+	if status != http.StatusBadRequest {
+		return false
+	}
+	var e struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	return json.Unmarshal(body, &e) == nil && e.Error.Message == commandCodeRejectedMessage
+}
+
 // bodyArrivalTimeout is Command Code's upload timeout, whose request can
 // be sent again after a pause (#9146).
 func bodyArrivalTimeout(status int, body []byte) bool {
@@ -3084,6 +3113,8 @@ func passing(status int, header http.Header, body []byte, again int) (time.Durat
 	case wait > longestPause:
 		return 0, false
 	case bodyArrivalTimeout(status, body):
+		return wait, again < lastRetries
+	case commandCodeRejected(status, body):
 		return wait, again < lastRetries
 	case busyStatus(status):
 		if restrictedSaid(status, body) {
@@ -3480,9 +3511,11 @@ type holdWriter struct {
 	// the agent's shape, was WorkBuddy's 400 11133 (wbModelState): the
 	// told body no longer has the code (writeVendorErrorFrom)
 	modelState bool
-	// arrivalError keeps an upload timeout's original code and message for
-	// retry classification before writeVendorErrorFrom adds context
-	arrivalError []byte
+	// exactError keeps a refusal read whole and exact — an upload
+	// timeout's, or a large turn's one-try 400 (#9908) — as the vendor
+	// said it, for retry classification before writeVendorErrorFrom adds
+	// its context (#9146)
+	exactError []byte
 	// budgeted says firstWait was cut to what was left of the walk's
 	// total time (groupBudget), so its running out is the budget's end,
 	// not this member being slow (#5113)
@@ -4416,8 +4449,8 @@ func (h *holdWriter) errBody() []byte {
 	if h.failure != 0 {
 		return []byte(h.failMsg)
 	}
-	if len(h.arrivalError) > 0 {
-		return h.arrivalError
+	if len(h.exactError) > 0 {
+		return h.exactError
 	}
 	return h.held.Bytes()
 }
