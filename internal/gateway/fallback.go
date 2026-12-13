@@ -5751,6 +5751,32 @@ func geminiPartSays(p json.RawMessage) bool {
 	return json.Unmarshal(p, &part) != nil || part.Text != "" || !bodyHas(p, `"text"`)
 }
 
+// blankContent tells whether a whole reply's content members say nothing
+// a reader would read: only a block the reply itself names as text, whose
+// text is empty or whitespace only, is blank (#10002). A relay that fails
+// upstream answers 200 with a placeholder `{"type":"text","text":" "}`
+// beside its error; counted as a reply, the error went to the agent and
+// the group's next member was never asked. A block without a text field
+// (a call's, an image's), one that isn't ours to read, and structured
+// content all still say.
+func blankContent(raw []json.RawMessage) bool {
+	for _, r := range raw {
+		var part struct {
+			Text *string `json:"text"`
+		}
+		if json.Unmarshal(r, &part) != nil {
+			return false // not ours to read: a call's, an image's — it says
+		}
+		if part.Text == nil {
+			return false // no text field: a call's, an image's — it says
+		}
+		if strings.TrimSpace(*part.Text) != "" {
+			return false
+		}
+	}
+	return true
+}
+
 // errorReply says whether a reply that came whole under a success status
 // is only an error: OpenAI's or Gemini's {"error":{…}}, Anthropic's
 // {"type":"error","error":{…}}, a Responses object whose error is set —
@@ -5765,14 +5791,16 @@ func errorReply(body []byte) (status int, msg string, ok bool) {
 		return 0, "", false
 	}
 	var v struct {
-		Error      json.RawMessage `json:"error"`
-		Choices    []any           `json:"choices"`
-		Content    []any           `json:"content"`
-		Candidates []any           `json:"candidates"`
-		Output     []any           `json:"output"`
-		Status     string          `json:"status"`
+		Error      json.RawMessage   `json:"error"`
+		Choices    []any             `json:"choices"`
+		Content    []json.RawMessage `json:"content"`
+		Candidates []json.RawMessage `json:"candidates"`
+		Output     []any             `json:"output"`
+		Status     string            `json:"status"`
 	}
-	if json.Unmarshal(b, &v) != nil || !carries(v.Error) || len(v.Choices)+len(v.Content)+len(v.Candidates) > 0 ||
+	if json.Unmarshal(b, &v) != nil || !carries(v.Error) ||
+		len(v.Choices)+len(v.Candidates) > 0 ||
+		len(v.Content) > 0 && !blankContent(v.Content) ||
 		len(v.Output) > 0 && v.Status != "failed" {
 		return 0, "", false
 	}
