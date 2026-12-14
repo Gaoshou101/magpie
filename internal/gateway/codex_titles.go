@@ -1099,6 +1099,14 @@ func titleJSON(said string, shape titleShape) string {
 			break
 		}
 	}
+	// a call written into the text — DeepSeek's DSML, <tool_call>, a bare
+	// invoke — is no title: a title turn offers the model no tool, so the
+	// call came out as prose, and the wrapper's first line is markup, not
+	// an answer (#10148). The model's own words before it are the title,
+	// and a reply that is only the call has none: the thread keeps its own.
+	if at, _ := textCallAt(t); at == 0 {
+		return ""
+	}
 	t = unlabelled(t, titleLabels)
 	t = strings.TrimSpace(strings.Trim(strings.TrimSpace(t), "\"'`*#“”‘’"))
 	if t == "" || strings.HasPrefix(t, "{") {
