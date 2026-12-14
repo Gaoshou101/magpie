@@ -1629,9 +1629,16 @@ func installPlugin(l *Library, pl *plLoaded, dir, input, pick string, agents []s
 		l.Subagents = append(l.Subagents, s)
 		b.Subagents = append(b.Subagents, n)
 	}
-	if len(b.Skills)+len(b.MCP)+len(b.Hooks)+len(b.Subagents)+len(b.Extensions) == 0 {
+	// commands are parts too: a plugin that has them and nothing else is
+	// not empty, and its install goes on (the parts check above counts
+	// them, #9206)
+	if len(b.Skills)+len(b.MCP)+len(b.Hooks)+len(b.Subagents)+len(b.Extensions)+len(b.Commands) == 0 {
 		os.RemoveAll(pluginDir(pl.name))
-		return nil, errors.New("every part of it clashes with the library's own: " + skipped[len(skipped)-1].Error)
+		why := "every part of it clashes with the library's own"
+		if n := len(skipped); n > 0 {
+			why += ": " + skipped[n-1].Error
+		}
+		return nil, errors.New(why)
 	}
 	if old != nil {
 		for i, p := range l.Projects {
