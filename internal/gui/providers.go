@@ -3414,6 +3414,12 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 				if !in.GeminiFilled && old != nil {
 					in.GeminiFilled = old.GeminiFilled
 				}
+				// and gemini-model=path, set with `magpie provider set <id>
+				// gemini-model=path` (#10401), which the form doesn't show:
+				// the editor's save keeps it
+				if !in.GeminiModelPathOnly && old != nil {
+					in.GeminiModelPathOnly = old.GeminiModelPathOnly
+				}
 				// and additional_tools taken, set with `magpie provider
 				// set <id> additional-tools=on` (#2660)
 				if !in.AdditionalTools && old != nil {

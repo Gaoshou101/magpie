@@ -20,6 +20,12 @@ import (
 //   - the model in the body as well as the path: GMI answered every
 //     request that named none "400 Missing model". It is the model the
 //     path names (GeminiPathModel), as the reporter's sidecar put it in.
+//     A relay that turns a body naming it away (AIHUB: "400
+//     INVALID_ARGUMENT: Invalid request body for supplier Gemini
+//     groups", #10401) is set `gemini-model=path` (GeminiModelPathOnly):
+//     GeminiBodyModel is then false everywhere it is asked, and the body's
+//     top-level model is left out as Google's is, tool arguments named
+//     model untouched.
 //   - its key as Authorization: Bearer when it refuses x-goog-api-key:
 //     GMI answers that "401 missing_token". The request is asked once
 //     more, at the same URL, with the key as a Bearer token alone, and a
@@ -48,6 +54,15 @@ func (p Provider) GeminiRelay() bool {
 	}
 	u, err := url.Parse(GeminiAsked(p.Gemini))
 	return err == nil && u.Hostname() != "" && !googleAPIHost(u.Hostname())
+}
+
+// GeminiBodyModel reports whether p's Gemini API is asked for the model in
+// the body as well as the path: a relay's, unless set `gemini-model=path`
+// (GeminiModelPathOnly, #10401, AIHUB). Every place that builds a relay's
+// Gemini request asks this — the gateway's forwardOnce, Gemini speech and
+// the provider's model test — so Test and forwarding send the same shape.
+func (p Provider) GeminiBodyModel() bool {
+	return p.GeminiRelay() && !p.GeminiModelPathOnly
 }
 
 // GeminiPathModel is the model a path under a Gemini base names, as

@@ -107,6 +107,10 @@ const providerUsage = `usage:
                                           stream=off asks the vendor for every reply whole, for a relay
                                           whose streams hang; magpie streams it to an agent that asked
                                           for a stream; stream=on, the default, asks replies streamed
+                                          gemini-model=path asks a relay's Gemini API for the model in the
+                                          URL path alone, leaving it out of the body for a relay that
+                                          turns a body naming one away (AIHUB's 400); gemini-model=body,
+                                          the default, names it in both, as GMI's needs
   magpie provider key <id> <key|->        change the API key (- or --stdin reads it from stdin, out of the shell's history)
   magpie provider keys <id> [add [key…|-]]   print every key, one a line, or add keys (as words,
                                           or one a line on stdin), to carry them to another magpie
@@ -1746,6 +1750,19 @@ func applyPairs(p *provider.Provider, pairs []string) error {
 				return fmt.Errorf("%s isn't a provider with an API key; stream= is for one", p.Name)
 			}
 			p.StreamOff = off
+		case "gemini-model":
+			// path: a relay's Gemini API is asked for the model in the URL
+			// path alone, for a relay that turns a body naming it away
+			// (AIHUB's 400, #10401). body, the default: named in the body
+			// too, as GMI's needs (#9764)
+			switch strings.ToLower(v) {
+			case "path", "path-only":
+				p.GeminiModelPathOnly = true
+			case "body", "default":
+				p.GeminiModelPathOnly = false
+			default:
+				return fmt.Errorf("gemini-model=path|body, not %q", v)
+			}
 		case "user-agent", "ua":
 			// agent, the default: a request goes with the User-Agent the
 			// agent that sent it gave (#1851); magpie: magpie's own. A

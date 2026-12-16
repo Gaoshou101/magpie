@@ -24,17 +24,21 @@ type gmiAsk struct {
 // request with no Authorization: Bearer is "401 missing_token", one whose
 // body names no model "400 Missing model". bearerOff makes it take
 // x-goog-api-key and refuse a Bearer token instead; refuseAll refuses both.
+// bodyModelOff is the other relay: one that turns a body naming the model
+// away, as AIHUB's answers "400 INVALID_ARGUMENT" (#10401), and takes a
+// body naming none.
 type gmiRelay struct {
 	mu                   sync.Mutex
 	asks                 []gmiAsk
 	bearerOff, refuseAll bool
+	bodyModelOff         bool
 }
 
 func (g *gmiRelay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	b, _ := io.ReadAll(r.Body)
 	g.mu.Lock()
 	g.asks = append(g.asks, gmiAsk{r.URL.RequestURI(), r.Header.Get("x-goog-api-key"), r.Header.Get("Authorization"), b})
-	bearerOff, refuseAll := g.bearerOff, g.refuseAll
+	bearerOff, refuseAll, bodyModelOff := g.bearerOff, g.refuseAll, g.bodyModelOff
 	g.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	signed := r.Header.Get("Authorization") == "Bearer gmi-key"
@@ -46,7 +50,13 @@ func (g *gmiRelay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, `{"error":"missing_token"}`)
 		return
 	}
-	if !gjson.GetBytes(b, "model").Exists() {
+	if hasModel := gjson.GetBytes(b, "model").Exists(); bodyModelOff {
+		if hasModel {
+			w.WriteHeader(http.StatusBadRequest)
+			io.WriteString(w, `{"error":{"code":400,"status":"INVALID_ARGUMENT","message":"Invalid request body for supplier Gemini groups"}}`)
+			return
+		}
+	} else if !hasModel {
 		w.WriteHeader(http.StatusBadRequest)
 		io.WriteString(w, `{"error":"Missing model"}`)
 		return
@@ -304,5 +314,122 @@ func TestGeminiSpeechAtRelay(t *testing.T) {
 	const at = "https://gmi.example/v1beta/models/gemini-2.5-flash-preview-tts:generateContent"
 	if len(seen) != 2 || seen[0].path != at || seen[0].key != "gmi-key" || seen[0].auth != "" || seen[1].path != at || seen[1].key != "" || seen[1].auth != "Bearer gmi-key" {
 		t.Fatalf("asked %+v", seen)
+	}
+}
+
+// #10401: AIHUB's relay turns a Gemini request whose body names the model
+// away ("400 INVALID_ARGUMENT: Invalid request body for supplier Gemini
+// groups"), where GMI's answers one naming none "400 Missing model"
+// (#9764). A provider set `gemini-model=path` (GeminiModelPathOnly) asks
+// every route with the model in the path alone: the body carries none, a
+// tool argument named model keeps it, and the key and its Bearer retry go
+// as before. Without it the body still names the model, as #9764 needs.
+func TestGeminiRelayModelInPathOnly(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	provider.ForgetGeminiBearers()
+	t.Cleanup(provider.ForgetGeminiBearers)
+	relay := &gmiRelay{bodyModelOff: true}
+	up := httptest.NewServer(relay)
+	t.Cleanup(up.Close)
+
+	// default: the body names the model too, which this relay turns away
+	if err := provider.Save(provider.Provider{ID: "hub", Name: "AIHUB", Key: "gmi-key", Gemini: up.URL + "/v1beta", Models: []string{"gemini-4-neon"}}); err != nil {
+		t.Fatal(err)
+	}
+	code, body := post(t, "/v1/responses", `{"model":"hub/gemini-4-neon","stream":true,"input":"hi there"}`)
+	if code != 400 {
+		t.Fatalf("default, a relay refusing a body model: %d %s", code, body)
+	}
+	if asks := relay.take(); len(asks) == 0 || !gjson.GetBytes(asks[len(asks)-1].body, "model").Exists() {
+		t.Fatalf("default: asked %+v", asks)
+	}
+
+	// gemini-model=path: the path alone names it, on every route
+	if err := provider.Save(provider.Provider{ID: "hub2", Name: "AIHUB path", Key: "gmi-key", Gemini: up.URL + "/v1beta", Models: []string{"gemini-4-neon"}, GeminiModelPathOnly: true}); err != nil {
+		t.Fatal(err)
+	}
+	provider.ForgetGeminiBearers()
+	const at = "/v1beta/models/gemini-4-neon:"
+	gem := `{"contents":[{"role":"user","parts":[{"text":"hi there"}]},{"role":"model","parts":[{"functionCall":{"name":"pick","args":{"model":"tiny","q":"x"}}}]}]}`
+	for i, c := range []struct{ name, path, body, want string }{
+		{"responses stream", "/v1/responses", `{"model":"hub2/gemini-4-neon","stream":true,"input":"hi there"}`, "from-gmi"},
+		{"chat", "/v1/chat/completions", `{"model":"hub2/gemini-4-neon","messages":[{"role":"user","content":"hi there"}]}`, "hello-from-gmi"},
+		{"messages", "/v1/messages", `{"model":"hub2/gemini-4-neon","max_tokens":64,"messages":[{"role":"user","content":"hi there"}]}`, "hello-from-gmi"},
+		{"gemini stream", "/v1beta/models/hub2/gemini-4-neon:streamGenerateContent?alt=sse", gem, "from-gmi"},
+		{"gemini json", "/v1beta/models/hub2/gemini-4-neon:generateContent", gem, "hello-from-gmi"},
+	} {
+		code, body := post(t, c.path, c.body)
+		if code != 200 || !strings.Contains(body, c.want) {
+			t.Fatalf("%s: %d %s", c.name, code, body)
+		}
+		asks := relay.take()
+		if i == 0 {
+			// the first: x-goog-api-key refused, asked again as a Bearer
+			if len(asks) != 2 || asks[0].key != "gmi-key" || asks[0].auth != "" || asks[1].key != "" || asks[1].auth != "Bearer gmi-key" || asks[0].path != asks[1].path {
+				t.Fatalf("%s: asked %+v", c.name, asks)
+			}
+			asks = asks[1:]
+		}
+		if len(asks) != 1 {
+			t.Fatalf("%s: asked %d times: %+v", c.name, len(asks), asks)
+		}
+		a := asks[0]
+		if !strings.HasPrefix(a.path, at) {
+			t.Errorf("%s: asked %s", c.name, a.path)
+		}
+		if gjson.GetBytes(a.body, "model").Exists() {
+			t.Errorf("%s: body names the model: %s", c.name, a.body)
+		}
+		if !strings.Contains(gjson.GetBytes(a.body, "contents").Raw, "hi there") {
+			t.Errorf("%s: contents %s", c.name, a.body)
+		}
+		if strings.HasPrefix(c.name, "gemini") && gjson.GetBytes(a.body, "contents.1.parts.0.functionCall.args.model").String() != "tiny" {
+			t.Errorf("%s: a tool argument named model was lost: %s", c.name, a.body)
+		}
+	}
+}
+
+// #10401: Gemini speech to a relay set gemini-model=path is asked with the
+// model in the path alone too, as forwarding is (GeminiBodyModel).
+func TestGeminiSpeechAtRelayModelInPathOnly(t *testing.T) {
+	fresh(t)
+	provider.ForgetGeminiBearers()
+	t.Cleanup(provider.ForgetGeminiBearers)
+	if err := provider.Save(provider.Provider{ID: "gm", Name: "GMI", Gemini: "https://gmi.example/v1beta", Key: "gmi-key", Models: []string{"gemini-2.5-flash-preview-tts"}, GeminiModelPathOnly: true}); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var seen []gmiAsk
+	s := New()
+	s.client = &http.Client{Transport: countTransport(func(r *http.Request) (*http.Response, error) {
+		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		seen = append(seen, gmiAsk{r.URL.String(), r.Header.Get("x-goog-api-key"), r.Header.Get("Authorization"), b})
+		mu.Unlock()
+		json := http.Header{"Content-Type": {"application/json"}}
+		switch {
+		case r.URL.Host != "gmi.example":
+			return nil, io.ErrUnexpectedEOF
+		case r.Header.Get("Authorization") != "Bearer gmi-key":
+			return &http.Response{StatusCode: 401, Header: json, Body: io.NopCloser(strings.NewReader(`{"error":"missing_token"}`))}, nil
+		case gjson.GetBytes(b, "model").Exists():
+			return &http.Response{StatusCode: 400, Header: json, Body: io.NopCloser(strings.NewReader(`{"error":"Invalid request body for supplier Gemini groups"}`))}, nil
+		}
+		return &http.Response{StatusCode: 200, Header: json, Body: io.NopCloser(strings.NewReader(geminiSpoken))}, nil
+	})}
+	code, h, got := postSpeech(t, s, "/v1/audio/speech", `{"model":"gm/gemini-2.5-flash-preview-tts","input":"hi","response_format":"pcm"}`)
+	if code != 200 || h.Get("Content-Type") != "audio/pcm" {
+		t.Fatalf("%d %q %s", code, h.Get("Content-Type"), got)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seen) != 2 || seen[0].auth != "" || seen[1].auth != "Bearer gmi-key" {
+		t.Fatalf("asked %+v", seen)
+	}
+	for _, a := range seen {
+		if !strings.Contains(a.path, "/v1beta/models/gemini-2.5-flash-preview-tts:generateContent") || gjson.GetBytes(a.body, "model").Exists() {
+			t.Fatalf("asked %+v: %s", a, a.body)
+		}
 	}
 }

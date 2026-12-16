@@ -507,9 +507,10 @@ func tinyBody(q Provider, proto Protocol, model string) (url, body string) {
 			// Factory's generate route. droid sends no stream field.
 			return q.Base(Gemini) + "/generate", fmt.Sprintf(`{"model":%q,"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`, model)
 		}
-		if q.GeminiRelay() {
+		if q.GeminiBodyModel() {
 			// a relay's, which may need the model in the body too, as the
-			// gateway sends it (gemini_relay.go, #9764)
+			// gateway sends it (gemini_relay.go, #9764); gemini-model=path
+			// leaves it in the path alone (#10401)
 			return q.Base(Gemini) + GeminiPath(model, false), fmt.Sprintf(`{"model":%q,"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generationConfig":{"maxOutputTokens":16}}`, model)
 		}
 		return q.Base(Gemini) + GeminiPath(model, false), `{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generationConfig":{"maxOutputTokens":16}}`

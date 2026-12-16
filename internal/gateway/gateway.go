@@ -8495,10 +8495,12 @@ func (s *Server) forwardOnce(ctx context.Context, p provider.Provider, to provid
 		// (#3172); before the user's own fields, which may name one
 		body = withoutAccessPrograms(body)
 	}
-	if to == provider.Gemini && p.GeminiRelay() {
+	if to == provider.Gemini && p.GeminiBodyModel() {
 		// a relay's Gemini API is given the model the path names in the
 		// body too: GMI's answered a body naming none "400 Missing model"
-		// (provider/gemini_relay.go, #9764)
+		// (provider/gemini_relay.go, #9764). A relay set gemini-model=path
+		// (GeminiModelPathOnly, #10401: AIHUB's answered a body naming it
+		// 400) is asked with it in the path alone, as Google's is below
 		if m := provider.GeminiPathModel(path); m != "" {
 			body = withFields(body, map[string]any{"model": m})
 		}

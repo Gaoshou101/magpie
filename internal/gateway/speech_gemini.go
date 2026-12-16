@@ -164,9 +164,10 @@ func (sp *speechRequest) nativeAt(p provider.Provider, model string) (*vendorAsk
 		},
 	}
 	at := provider.GeminiPath(p.GeminiURLModel(model, model), false)
-	if p.GeminiRelay() {
+	if p.GeminiBodyModel() {
 		// a relay's Gemini API is given the model in the body too
-		// (provider/gemini_relay.go, #9764)
+		// (provider/gemini_relay.go, #9764), unless set gemini-model=path
+		// (#10401)
 		ask["model"] = provider.GeminiPathModel(at)
 	}
 	body, _ := json.Marshal(ask)

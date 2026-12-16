@@ -120,6 +120,15 @@ type Provider struct {
 	// at AI Studio's OpenAI-compatible URL (aiStudioNative): a Gemini URL
 	// the user cleared after that stays empty.
 	GeminiFilled bool `json:"geminiFilled,omitempty"`
+	// GeminiModelPathOnly, `gemini-model=path`, asks a relay's Gemini API
+	// for the model in the URL path alone, never in the body: GMI's
+	// answers a body naming none "400 Missing model" (#9764), so a relay
+	// is given it in both by default, while AIHUB's answers a body naming
+	// it "400 INVALID_ARGUMENT: Invalid request body for supplier Gemini
+	// groups" (#10401). Every place that builds a relay's Gemini request
+	// asks GeminiBodyModel (gemini_relay.go): the gateway's forwardOnce,
+	// Gemini speech and the provider's model test.
+	GeminiModelPathOnly bool `json:"geminiModelPathOnly,omitempty"`
 	// Decide is the base of a decision API (TypeSafe's System One, which
 	// Jev answers), for routing groups' choices of model and effort. The
 	// provider may also serve conversations on the other endpoints.

@@ -174,3 +174,66 @@ func mustURL(t *testing.T, s string) *url.URL {
 	}
 	return u
 }
+
+// #10401: a relay that turns a body naming the model away (AIHUB's 400)
+// is tested as the gateway asks it: a provider set gemini-model=path
+// (GeminiModelPathOnly) is sent the model in the path alone, so its Test
+// passes there as its requests do (GeminiBodyModel).
+func TestGeminiRelayTestModelInPathOnly(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+	ForgetGeminiBearers()
+	t.Cleanup(ForgetGeminiBearers)
+	var mu sync.Mutex
+	var seen []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ Model string }
+		b, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(b, &in)
+		mu.Lock()
+		seen = append(seen, r.URL.Path+" model="+in.Model)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if r.Header.Get("x-goog-api-key") != "gmi-key" && r.Header.Get("Authorization") != "Bearer gmi-key" {
+			w.WriteHeader(http.StatusUnauthorized)
+			io.WriteString(w, `{"error":"missing_token"}`)
+			return
+		}
+		if in.Model != "" {
+			w.WriteHeader(http.StatusBadRequest)
+			io.WriteString(w, `{"error":"Invalid request body for supplier Gemini groups"}`)
+			return
+		}
+		io.WriteString(w, `{"candidates":[{"content":{"role":"model","parts":[{"text":"hi"}]},"finishReason":"STOP"}]}`)
+	}))
+	t.Cleanup(srv.Close)
+
+	p := Provider{ID: "hub", Name: "AIHUB", Key: "gmi-key", Gemini: srv.URL + "/v1beta", GeminiModelPathOnly: true}
+	if !p.GeminiRelay() || p.GeminiBodyModel() {
+		t.Fatalf("relay %v, body model %v, want true/false", p.GeminiRelay(), p.GeminiBodyModel())
+	}
+	if q := (Provider{ID: "gm", Key: "gmi-key", Gemini: srv.URL + "/v1beta"}); !q.GeminiBodyModel() {
+		t.Fatal("a relay by default asks the model in the body too (#9764)")
+	}
+	if q := (Provider{ID: "g", Key: "k", Gemini: "https://generativelanguage.googleapis.com/v1beta"}); q.GeminiBodyModel() {
+		t.Fatal("Google's own API is never given the model in the body")
+	}
+	rs := p.TestModels(context.Background(), []string{"gemini-4-neon"})
+	if len(rs) != 1 || !rs[0].OK {
+		t.Fatalf("tested %+v", rs)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	found := false
+	for _, s := range seen {
+		if s == "/v1beta/models/gemini-4-neon:generateContent model=" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("asked %q", seen)
+	}
+}
