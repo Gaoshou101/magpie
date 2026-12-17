@@ -5088,6 +5088,18 @@ func tilde(p string) string {
 	return p
 }
 
+// savedPath is the path a download's "Saved to" line shows: tilde's ~ form,
+// which a shell reads as the home directory, and the whole path on Windows,
+// where ~\Downloads\… is not a place Explorer opens (raclen, #6809). Paths
+// the GUI reads back keep tilde's form there, as a certificate's CertPath
+// does (#5928).
+func savedPath(goos, p string) string {
+	if goos == "windows" {
+		return p
+	}
+	return tilde(p)
+}
+
 // loginUsers is agent's accounts signed in, by name, each once.
 func loginUsers(agent string) []string {
 	var out []string
