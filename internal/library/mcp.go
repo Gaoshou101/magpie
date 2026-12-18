@@ -2581,7 +2581,7 @@ func inAgentApp(path, id, name string) bool {
 	if id == "codex" && (strings.Contains(cmd, "/cua_node/") || strings.Contains(cmd, "/openai/codex/runtimes/")) {
 		return true
 	}
-	names := []string{strings.ToLower(id), strings.ToLower(name)}
+	names := append([]string{strings.ToLower(id), strings.ToLower(name)}, agent.DesktopAppBundleNames(id)...)
 	if id, _, ok := strings.Cut(names[0], "-"); ok {
 		names = append(names, id)
 	}

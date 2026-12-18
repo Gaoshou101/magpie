@@ -682,6 +682,24 @@ func (a *Agent) AppVersion() string {
 	return ""
 }
 
+// DesktopAppBundleNames are the names an agent's desktop app is installed
+// under on macOS, lowercased (Codex's ChatGPT.app and Codex.app): for
+// telling a program that runs from inside its install. Nil for an agent
+// with no desktop app.
+func DesktopAppBundleNames(id string) []string {
+	app, ok := desktopApps[id]
+	if !ok {
+		return nil
+	}
+	var out []string
+	for _, b := range app.builds() {
+		for _, n := range b.names {
+			out = append(out, strings.ToLower(n))
+		}
+	}
+	return out
+}
+
 // builds are app and its other builds (more), the first one first.
 func (app desktopApp) builds() []desktopApp {
 	return append([]desktopApp{app}, app.more...)
