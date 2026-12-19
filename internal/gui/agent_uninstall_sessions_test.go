@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -97,6 +98,17 @@ func fakeGeminiNpm(t *testing.T, ok bool, out string) (prefix, ran string) {
 	return prefix, ran
 }
 
+// quoteArg mirrors the updater's shown quoting: a shell word with a space
+// or tab is quoted, one without is left as typed. Building the want the
+// same way keeps the test honest when the temp folder's path has a space
+// (#10685).
+func quoteArg(s string) string {
+	if strings.ContainsAny(s, " \t") {
+		return strconv.Quote(s)
+	}
+	return s
+}
+
 // POST /api/agents/uninstall/{id}: refused to a page served to another
 // computer; from the app it runs the manager's uninstall, moves the
 // agent's sessions to the trash only when asked, and a failed run answers
@@ -126,7 +138,8 @@ func TestAgentUninstallRoute(t *testing.T) {
 
 	prefix, ran := fakeGeminiNpm(t, true, "removed 1 package")
 	rec, out := post(Handler(nil, nil), `{"sessions":false}`)
-	if rec.Code != 200 || out["command"] != "npm uninstall -g --prefix "+prefix+" @google/gemini-cli" || out["output"] != "removed 1 package" {
+	want := "npm uninstall -g --prefix " + quoteArg(prefix) + " @google/gemini-cli"
+	if rec.Code != 200 || out["command"] != want || out["output"] != "removed 1 package" {
 		t.Fatalf("uninstall: %d %s", rec.Code, rec.Body)
 	}
 	if _, asked := out["trashed"]; asked {
