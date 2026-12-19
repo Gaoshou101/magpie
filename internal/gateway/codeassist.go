@@ -1017,7 +1017,7 @@ func thinkingConfig(r *Request, model string, claude bool, at string) map[string
 		}
 	}
 	tc := map[string]any{"includeThoughts": true}
-	if gen := geminiGeneration(m); gen >= 3 || strings.HasPrefix(m, "gemini-pro-agent") {
+	if gen := geminiGeneration(m); geminiToldALevel(m, gen) {
 		effort := r.Effort
 		if at != "" {
 			effort = at
@@ -1031,9 +1031,10 @@ func thinkingConfig(r *Request, model string, claude bool, at string) map[string
 				level = "minimal"
 			case offEffort(effort) && !catalog.DrawsID(m):
 				level = "low"
-			case effort == "medium" && (strings.Contains(m, "flash") || gen > 3):
+			case effort == "medium" && slices.Contains(catalog.EffortsOf(m), "medium"),
+				effort == "medium" && (strings.Contains(m, "flash") || gen > 3):
 				level = "medium"
-			case effort == "xhigh" && gen >= 4:
+			case effort == "xhigh" && (gen >= 4 || slices.Contains(catalog.EffortsOf(m), "xhigh")):
 				// xhigh is Gemini 4's own level (Google's generateContent
 				// reference lists MINIMAL, LOW, MEDIUM, HIGH, XHIGH), so a
 				// custom Gemini provider's xhigh goes up as xhigh, not held
@@ -1081,6 +1082,21 @@ var geminiVersion = lazyre.New(`(?:^|/)gemini-(\d+)`)
 // told a thinking level; Gemini 4 turns a budget away with "Thinking
 // budget is not supported for this model. Use thinking level instead."
 // (#2083), so a new generation isn't sent one either.
+// geminiToldALevel says whether a Gemini model is asked a thinking level
+// rather than a budget: a generation that takes levels (3 and later,
+// geminiGeneration), or an id that names no generation whose levels the
+// catalog knows — Google's newest models can drop the generation digit
+// (gemini-helium), and they take Gemini 4's levels, not a budget, which
+// the platform turns away with a 400 (#10702). An id whose levels aren't
+// known keeps its budget until the upstream says it won't take one
+// (geminiBudgetAsLevel's refusal).
+func geminiToldALevel(m string, gen int) bool {
+	if gen >= 3 || strings.HasPrefix(m, "gemini-pro-agent") {
+		return true
+	}
+	return gen == 0 && strings.Contains(m, "gemini") && len(catalog.EffortsOf(m)) > 0
+}
+
 func geminiGeneration(model string) int {
 	m := geminiVersion.FindStringSubmatch(model)
 	if m == nil {
