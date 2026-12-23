@@ -24,6 +24,10 @@ import (
 // every other provider, model and retrieval (rerank, decisions), which
 // are asked as before.
 func (j *jsonRetrieval) nativeAt(p provider.Provider, model string) (*vendorAsk, string) {
+	if !j.embeds && dashScopeRerank(p, model) {
+		// DashScope's rerank API, rerank_dashscope.go (#11184)
+		return j.dashScopeRerankAt(p, model)
+	}
 	if !j.embeds || !p.IsVertex() || p.IsPlugin() || p.IsRemoteMagpie() || p.Account != nil {
 		return nil, ""
 	}
