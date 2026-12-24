@@ -179,6 +179,8 @@ func shareWith(ctx context.Context, c Config, u *usageState, fs files) error {
 	if err != nil {
 		return err
 	}
+	var removeErr error // the first refusal of a removal of an old day
+	var removeLeft int  // how many more than the first were refused
 	there := map[string]bool{}
 	for f, ver := range listed {
 		who, day, ok := usageName(f)
@@ -187,7 +189,15 @@ func shareWith(ctx context.Context, c Config, u *usageState, fs files) error {
 		}
 		if who == id {
 			if day < from { // the window's end: its owner takes it away
-				fs.remove(ctx, f)
+				if err := fs.remove(ctx, f); err != nil {
+					// a file the server won't take away is no reason to
+					// hold the new days back: say it once, after the rest
+					// of usage was shared (#11309)
+					if removeErr == nil {
+						removeErr = err
+					}
+					removeLeft++
+				}
 			}
 			continue
 		}
@@ -239,6 +249,13 @@ func shareWith(ctx context.Context, c Config, u *usageState, fs files) error {
 	}
 	// a reported call read on several computers counts once (plugins#1835)
 	usage.SettleShared()
+	if removeErr != nil && u.Error == "" {
+		if removeLeft > 1 {
+			u.Error = fmt.Sprintf("%s (and %d more)", removeErr, removeLeft-1)
+		} else {
+			u.Error = removeErr.Error()
+		}
+	}
 	return shareQuotas(ctx, c, u, fs, listed, id)
 }
 
@@ -447,7 +464,12 @@ func (d *dav) remove(ctx context.Context, name string) error {
 		return err
 	}
 	res.Body.Close()
-	return nil
+	switch {
+	case res.StatusCode >= 200 && res.StatusCode < 300,
+		res.StatusCode == http.StatusNotFound: // another took it away: done
+		return nil
+	}
+	return fmt.Errorf("removing %s from the WebDAV server: HTTP %d", name, res.StatusCode)
 }
 
 // S3
@@ -538,6 +560,11 @@ func (s *s3) remove(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	res.Body.Close()
-	return nil
+	defer res.Body.Close()
+	switch {
+	case res.StatusCode >= 200 && res.StatusCode < 300,
+		res.StatusCode == http.StatusNotFound: // another took it away: done
+		return nil
+	}
+	return s.explain("delete", readError(res))
 }

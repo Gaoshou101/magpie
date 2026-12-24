@@ -218,10 +218,12 @@ func (s *s3) explain(op string, e s3Error) error {
 		// AWS answers 403, not 404, for an object not there when the key
 		// may not list the bucket: before the first sync, it isn't there
 		return fmt.Errorf("the S3 server doesn't let this access key read %s (%s): it needs to read and write there — on AWS, list the bucket too (s3:ListBucket), or a file not there yet reads as forbidden", s.where(), e)
+	case e.Status == http.StatusForbidden && op == "delete":
+		return fmt.Errorf("the S3 server doesn't let this access key delete %s (%s): it needs to delete there too — on AWS, grant s3:DeleteObject", s.where(), e)
 	case e.Status == http.StatusForbidden:
 		return fmt.Errorf("the S3 server doesn't let this access key write %s (%s): it needs to read and write there", s.where(), e)
 	}
-	verb := map[string]string{"read": "reading", "write": "writing"}[op]
+	verb := map[string]string{"read": "reading", "write": "writing", "delete": "removing"}[op]
 	if e.Message != "" {
 		return fmt.Errorf("%s %s on the S3 server: %s: %s", verb, s.where(), e, e.Message)
 	}

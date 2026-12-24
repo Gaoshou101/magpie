@@ -22,6 +22,7 @@ import (
 type usageDAV struct {
 	*fakeDAV
 	finds, backupPuts int
+	refuseDeletes     bool // every DELETE is refused (403), the files stay
 }
 
 func (d *usageDAV) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -55,6 +56,10 @@ func (d *usageDAV) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer d.mu.Unlock()
 		if _, ok := d.files[r.URL.Path]; !ok {
 			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if d.refuseDeletes {
+			w.WriteHeader(http.StatusForbidden)
 			return
 		}
 		delete(d.files, r.URL.Path)
