@@ -3398,8 +3398,19 @@ func (p Provider) Native(model string) Protocol {
 	}
 	apis := p.APIs(model)
 	var out []Protocol
-	for _, pr := range p.Speaks() {
-		if slices.Contains(Protocols, pr) && (apis == nil || slices.Contains(apis, pr)) {
+	// a plugin lists each model's APIs in the order the plugin declares
+	// them, its own protocol first, the others beside it (Also) after:
+	// Native keeps that order, so a model served on Responses with chat
+	// completions turned on beside it is still asked on Responses first
+	// (#11452). A built-in's list is Speaks' order (Chat first), as it
+	// was (magpie_prefers above).
+	speaks := p.Speaks()
+	order := speaks
+	if p.IsPlugin() && len(apis) > 1 {
+		order = apis
+	}
+	for _, pr := range order {
+		if slices.Contains(Protocols, pr) && slices.Contains(speaks, pr) && (apis == nil || slices.Contains(apis, pr)) {
 			out = append(out, pr)
 		}
 	}
