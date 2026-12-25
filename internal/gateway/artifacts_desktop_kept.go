@@ -26,13 +26,44 @@ var desktopDock struct {
 func (st *desktopState) look() {
 	if !st.watched {
 		st.watched = true
-		go st.watch(desktopWatchEvery, desktopAlone)
+		done := make(chan struct{})
+		st.watchDone = done
+		go st.watch(desktopWatchEvery, desktopAlone, done)
+	}
+}
+
+// endWatch ends all the page has going and waits for its watch to return,
+// so nothing of it outlives the caller: a test's pages would otherwise be
+// looked at into the next test, reading what that test's cleanup put back
+// (#11444). False means the watch didn't return: the caller is left to say
+// so, not to go on quietly over what is still being looked at. A page with
+// no watch has nothing to wait for.
+func (st *desktopState) endWatch() bool {
+	st.mu.Lock()
+	done := st.watchDone
+	watched := st.watched
+	st.mu.Unlock()
+	if watched {
+		st.end()
+	}
+	if done == nil {
+		return true
+	}
+	select {
+	case <-done:
+		return true
+	case <-time.After(30 * time.Second):
+		return false
 	}
 }
 
 // watch ends what the page has going once it is gone, or no longer has the
 // tier for it. It returns when nothing is left.
-func (st *desktopState) watch(every, alone time.Duration) {
+func (st *desktopState) watch(every, alone time.Duration, done chan struct{}) {
+	// the channel this watch was given is all it closes on the way out:
+	// st.watchDone it leaves to look, compared under the lock so a watch
+	// this ends while a new one starts cannot clear the new one's
+	defer close(done)
 	var since time.Time
 	for {
 		time.Sleep(every)
@@ -40,6 +71,9 @@ func (st *desktopState) watch(every, alone time.Duration) {
 		keys := len(st.shortcuts) > 0
 		if len(st.procs) == 0 && !keys && !st.tray && !st.onDock() {
 			st.watched = false
+			if st.watchDone == done {
+				st.watchDone = nil
+			}
 			st.mu.Unlock()
 			return
 		}

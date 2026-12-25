@@ -136,8 +136,12 @@ type desktopState struct {
 	procs     map[string]*desktopProc
 	subs      map[chan desktopEvent]struct{}
 	installed bool
-	plain     bool       // the window is held, for a question of a shell's
-	watched   bool       // what it has going is being looked at
+	plain     bool // the window is held, for a question of a shell's
+	watched   bool // what it has going is being looked at
+	// watchDone is the watch this state has going: look makes it and the
+	// watch it starts is given it, and clears it under the lock when it is
+	// still the one it was given, on its way out. endWatch waits on it.
+	watchDone chan struct{}
 	opening   sync.Mutex // held while the native window opens
 }
 

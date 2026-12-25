@@ -100,6 +100,20 @@ func (m *heldTurns) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // the next test's folder (#11222).
 func endPageWork(t *testing.T) {
 	t.Helper()
+	// a page's watch outlives its test otherwise, and reads what the next
+	// test's cleanup puts back (#11444): end each one and wait for it to
+	// have returned, and say so if it hasn't, rather than go on quietly
+	desktopStatesMu.Lock()
+	states := make([]*desktopState, 0, len(desktopStates))
+	for _, st := range desktopStates {
+		states = append(states, st)
+	}
+	desktopStatesMu.Unlock()
+	for _, st := range states {
+		if back := st.endWatch(); !back {
+			t.Errorf("30s after the test, a page's watch still reads what the next test puts back")
+		}
+	}
 	stopArtifactWork(nil)
 	if pageWorkLeft {
 		return // the test that left it has said so
