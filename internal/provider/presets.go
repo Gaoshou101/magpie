@@ -887,7 +887,7 @@ var presets = []PresetDef{
 				Website: "https://modelscope.ai/docs/model-service/API-Inference/intro", KeysURL: "https://modelscope.ai/my/myaccesstoken"},
 		}},
 	{ID: "aihubmix", Name: "AiHubMix", Icon: "aihubmix-color", Kind: KindRelay,
-		Chat: "https://aihubmix.com/v1", Anthropic: "https://aihubmix.com",
+		Chat: "https://aihubmix.com/v1", Responses: "https://aihubmix.com/v1", Anthropic: "https://aihubmix.com",
 		Website: "https://aihubmix.com", KeysURL: "https://console.aihubmix.com/token"},
 	// one key for every vendor's models: Chat on its converter, which
 	// takes any of them; GPT on its own Responses API and Claude on its
