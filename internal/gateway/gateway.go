@@ -10726,7 +10726,9 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 		want = "persistent"
 	}
 	effort := s.fitTaken(p, model, fitFor(p, model, want))
-	if offEffort(effort) && s.turnedAway(p, model, effort, proto) {
+	if off := offAsSent(p); off != "" && offEffort(effort) {
+		effort = off // the provider's own word for reasoning off (#8665)
+	} else if offEffort(effort) && s.turnedAway(p, model, effort, proto) {
 		effort = onEffort(p, model)
 	}
 	if effort == "persistent" {
@@ -12517,6 +12519,12 @@ func (s *Server) forwardTranslated(ctx context.Context, p provider.Provider, to 
 			r := *req
 			r.Effort, req = e, &r
 		}
+	}
+	if off := offAsSent(p); off != "" && offEffort(req.Effort) {
+		// reasoning off, fitted to the model's least: sent in the
+		// provider's own word for it instead (#8665)
+		r := *req
+		r.Effort, r.ThinkOff, req = off, false, &r
 	}
 	// Gemini's signatures another provider gave go to none (ownSignatures)
 	req = ownSignatures(req, p.ID)
@@ -15868,6 +15876,18 @@ func saysOff(body []byte) bool {
 
 // offEffort is an effort turning reasoning off, or as near off as asked.
 func offEffort(e string) bool { return e == "none" || e == "minimal" }
+
+// offAsSent is the word a provider's own API takes reasoning off by, ""
+// where it has none of its own: Command Code's turns "none" away and
+// takes its own "off" (its levels say off|low|medium|high|xhigh|max), so
+// a client's off, read as none, goes there as "off", not as its least
+// level, which leaves the model thinking (#8665). Nothing else names one.
+func offAsSent(p provider.Provider) string {
+	if p.IsCommandCodeAPI() {
+		return "off"
+	}
+	return ""
+}
 
 // onEffort is the lowest level offered with reasoning on, or low when none
 // are known. A catalog's minimal must not be picked again after off was
