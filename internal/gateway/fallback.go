@@ -6573,6 +6573,31 @@ var magpieRefusedLine = lazyre.New(`(?:^|\n)magpie: [^\n]* refused this request 
 // not the request at fault, as another 400 is: another account or model
 // may answer it (#248). It reads what the vendor said, not the request
 // a relay echoes in its error (provider.Unechoed, #10873).
+// sseFrameData joins the data lines of an SSE frame (a body of event:/data:
+// lines, as sseStart reads one) into what they carry: the event's whole
+// data, with a space between the lines an event splits its data across.
+// Anything else — a JSON body, a stream's frames beyond the head — is not
+// one.
+func sseFrameData(raw []byte) ([]byte, bool) {
+	head, sure := sseStart(raw)
+	if !sure || !head {
+		return nil, false
+	}
+	var data []byte
+	for _, ln := range bytes.Split(raw, []byte("\n")) {
+		if ln = bytes.TrimRight(ln, "\r"); bytes.HasPrefix(ln, []byte("data:")) {
+			if len(data) > 0 {
+				data = append(data, ' ')
+			}
+			data = append(data, bytes.TrimSpace(ln[5:])...)
+		}
+	}
+	if len(data) == 0 {
+		return nil, false
+	}
+	return data, true
+}
+
 func policyRefusal(raw []byte) (string, bool) {
 	raw = provider.Unechoed(raw)
 	if said, ok := nimScreened(raw); ok {
@@ -6589,6 +6614,14 @@ func policyRefusal(raw []byte) (string, bool) {
 		} `json:"error"`
 	}
 	if json.Unmarshal(raw, &e) != nil {
+		// a body of event:/data: lines is not JSON whole: a vendor may
+		// answer a 400 refusal in an SSE frame (Bailian's Token Plan,
+		// #11736), the error object on its data line. What each data
+		// line carries is read as the body would be; a frame whose
+		// data is no refusal says so, as the raw body did.
+		if data, ok := sseFrameData(raw); ok {
+			return policyRefusal(data)
+		}
 		return "", false
 	}
 	code, typ, msg := e.Code, e.Type, e.Message
