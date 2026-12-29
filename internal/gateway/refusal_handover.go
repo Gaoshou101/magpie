@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -39,6 +40,9 @@ type refusalHandover struct {
 	open   map[int]bool // Anthropic: begun, not yet stopped
 	items  int          // Responses: output items added
 	seq    int          // Responses: the last sequence_number sent, -1 for none
+	// outputSays is whether a response.completed the handover read lists
+	// anything said in its output — a sealed compaction does (#11821)
+	outputSays bool
 
 	// canned reads the answer's first text for a filter's canned line
 	// said as all of it (cannedRefusals, #10389); cannedHeld is what of
@@ -154,6 +158,13 @@ func (h *holdWriter) passOver(b []byte) {
 				o.spoke = true
 				break
 			}
+			// a compaction item the reply's last event lists is its
+			// result, read in its own parse as the try's end is
+			// (outputSays): it goes as it came (#11821)
+			if o.saidItsOutput() {
+				o.spoke = true
+				break
+			}
 			o.pending = nil
 			h.handOver(http.StatusBadGateway, emptyEnded, false)
 			return
@@ -261,6 +272,13 @@ func (h *holdWriter) handOver(status int, msg string, refused bool) {
 	}
 }
 
+// saidItsOutput tells whether an event the handover read said anything in
+// the output its response lists — a compaction sealed with its own seal
+// does (#11821) — where nothing of the reply went out beside its frames.
+func (o *refusalHandover) saidItsOutput() bool {
+	return o.outputSays
+}
+
 // track notes where an event that went through leaves the stream: the
 // content blocks an Anthropic one has begun and not stopped, the output
 // items and the last sequence number of a Responses one.
@@ -268,6 +286,11 @@ func (o *refusalHandover) track(ev []byte) {
 	data := eventData(ev)
 	if data == nil {
 		return
+	}
+	if o.proto == provider.Responses {
+		if out := gjson.GetBytes(data, "response.output"); out.Exists() && gjson.GetBytes(data, "type").String() == "response.completed" {
+			o.outputSays = outputSays(json.RawMessage(out.Raw))
+		}
 	}
 	switch o.proto {
 	case provider.Anthropic:

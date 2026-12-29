@@ -6155,8 +6155,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		hw.reviewCalls = reviewed && reviewStalled
 		// a group member's reply that said nothing at all goes to the
 		// next member while one is left (emptyEnded, #6712); the last
-		// one's goes as it came
-		hw.emptyFails = isGroup && !last && !pass
+		// one's goes as it came — but not a compaction's summary ask,
+		// whose sealed item is its result, whatever else it holds
+		// (#11821)
+		hw.emptyFails = isGroup && !last && !pass && !inCompaction(r.Context())
 		// WorkBuddy's 400 11133 goes to the next one too (wbModelState)
 		hw.p = c.p
 		// Claude's and GPT's reasoning is held for a refusal after it only

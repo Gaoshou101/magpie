@@ -1234,7 +1234,10 @@ func (c *collector) finish() Result {
 // the failure, not an answer with nothing in it.
 func saidAnything(parts []Part) bool {
 	for _, p := range parts {
-		if p.Kind != Thinking {
+		if p.Kind != Thinking || p.sealedBy(sealResponses) {
+			// a Responses item's reasoning sealed whole is a compaction
+			// the client reads back: the reply's result, not only what
+			// it thought (#11821)
 			return true
 		}
 	}

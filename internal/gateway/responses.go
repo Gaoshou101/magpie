@@ -58,6 +58,13 @@ type rItem struct {
 	} `json:"action,omitempty"`
 }
 
+// sealed tells whether an item is a compaction sealed with its own seal:
+// what the client keeps of the conversation, no event of its own gave
+// (#11821).
+func (it rItem) sealed() bool {
+	return sealedKinds[it.Type] && it.Type != "reasoning" && it.EncryptedContent != ""
+}
+
 // rArgs is a call's arguments: a JSON string on a function_call, an object
 // on Codex's tool_search_call.
 type rArgs string

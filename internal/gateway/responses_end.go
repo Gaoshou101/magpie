@@ -140,7 +140,10 @@ func (d *responsesDecoder) giveListed(data string, output []rItem, completed boo
 				give[i] = nil
 			}
 		default:
-			if none {
+			// a compaction item sealed with its own seal is what the
+			// client keeps of the conversation: no event gave it, the
+			// reply's last one lists it, and it goes as it came (#11821)
+			if none && !it.sealed() {
 				give[i] = nil
 			}
 		}

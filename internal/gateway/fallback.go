@@ -6020,7 +6020,8 @@ type streamPart struct {
 	Text  string `json:"text"`
 	Think string `json:"thinking"`
 	// a Responses item's
-	Content []struct {
+	EncryptedContent string `json:"encrypted_content"`
+	Content          []struct {
 		Text    string `json:"text"`
 		Refusal string `json:"refusal"`
 	} `json:"content"`
@@ -6039,11 +6040,24 @@ func (p streamPart) thought() bool {
 	return false
 }
 
+// sealedCompaction tells whether a part is a compaction the vendor
+// sealed for itself (compactionKinds) and its seal came with it: the
+// item is what the agent keeps of the conversation, and reads back, so
+// a reply whose only output it is has said it (#11821). Without its
+// seal it is a frame, as anything unknown is.
+func (p streamPart) sealedCompaction() bool {
+	return sealedKinds[p.Type] && p.Type != "reasoning" && p.EncryptedContent != ""
+}
+
 // said tells whether a part says anything an agent would show or act on:
-// text, reasoning, a call. Of what isn't known, a call or a tool's part
-// (web_search_call, mcp_tool_use, server_tool_use, ...) says something;
-// anything else only frames the reply until something does (#1418).
+// text, reasoning, a call, a compaction sealed with its own seal. Of
+// what isn't known, a call or a tool's part (web_search_call,
+// mcp_tool_use, server_tool_use, ...) says something; anything else only
+// frames the reply until something does (#1418).
 func (p streamPart) said() bool {
+	if p.sealedCompaction() {
+		return true
+	}
 	switch p.Type {
 	case "text", "output_text", "summary_text", "reasoning_text":
 		return p.Text != ""
