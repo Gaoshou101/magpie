@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yetone/magpie/internal/access"
 	"github.com/yetone/magpie/internal/catalog"
 	"github.com/yetone/magpie/internal/provider"
 )
@@ -40,6 +41,14 @@ func (s *Server) transcribe(path, operation string) http.HandlerFunc {
 			return
 		}
 		a.op = operation
+		// a key's names stand in a JSON body's model where identifyCaller
+		// rewrites it, but a multipart body is no JSON, so the form's
+		// model part arrives as the name: it is resolved here, before
+		// anything reads it, and forModel writes the real id to the form
+		// the vendor is sent, as a real id named would (#11748).
+		if real, ok := access.Caller(r.Context()).AliasFor(a.model); ok {
+			a.model = real
+		}
 		if a.model == "" {
 			// a form that names no model is served by Settings › Models
 			// › Speech's pick, as an image request's is by Images'
