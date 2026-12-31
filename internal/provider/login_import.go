@@ -750,6 +750,15 @@ func importOwner(e loginImport, kept []savedLogin) string {
 	return user
 }
 
+// codexImportFresh says an imported access token is a JWT that says when
+// it runs out and has more than five minutes left: a fresh auth.json's
+// token, kept as it came (#11868). A placeholder or a token without an
+// expiry is not trusted to be live, and goes through the refresh.
+func codexImportFresh(tok string) bool {
+	exp, _ := jwtClaims(tok)["exp"].(float64)
+	return exp != 0 && time.Until(time.Unix(int64(exp), 0)) > 5*time.Minute
+}
+
 // importLogin checks one account as a sign-in is finished and keeps it.
 func importLogin(ctx context.Context, agent string, e loginImport, name string, kept []savedLogin, o ImportOptions) ImportedAccount {
 	fail := func(msg string) ImportedAccount {
@@ -774,6 +783,19 @@ func importLogin(ctx context.Context, agent string, e loginImport, name string, 
 			ctx = netproxy.With(ctx, *o.Proxy)
 		} else {
 			ctx = ViaLogin(ctx, "codex", importOwner(e, kept))
+		}
+		// a fresh auth.json (codex login --device-auth) already holds a
+		// valid access and id token: kept as it came, like a Claude
+		// import. Refreshing it anyway mints a second token seconds after
+		// the first one, across two TLS stacks, which OpenAI reads as
+		// token misuse and answers with 401 invalidated oauth token
+		// (#11868). A refresh is the fallback for a tokenless or stale
+		// file, not the default.
+		if codexImportFresh(e.accessToken) && e.idToken != "" {
+			if l, err = codexLogin(e.idToken, e.accessToken, e.refreshToken, e.accountID); err != nil {
+				return fail(err.Error())
+			}
+			break
 		}
 		raw := map[string]any{"tokens": map[string]any{"refresh_token": e.refreshToken}}
 		if _, err := codexRefresh(ctx, raw, codexRefreshForced); err != nil {
