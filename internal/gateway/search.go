@@ -156,7 +156,7 @@ func searchesItself(p provider.Provider, proto provider.Protocol) bool {
 		// web_search_call items and cited pages (2026-10-17, a real
 		// account). Translated for magpie's search instead, Codex's every
 		// turn on Copilot lost the relay (echo_ts on Discord).
-		return (p.Account.Agent == "codex" || p.Account.Agent == "copilot" || p.ID == "grok" || p.PluginProvider() == "grok") && proto == provider.Responses ||
+		return (p.Account.Agent == "codex" || p.Account.Agent == provider.ChatGPTAPIID || p.Account.Agent == "copilot" || p.ID == "grok" || p.PluginProvider() == "grok") && proto == provider.Responses ||
 			p.IsPlugin() && saidTo
 	}
 	if saidTo {
@@ -431,9 +431,9 @@ func searchRank(p provider.Provider) int {
 		return 0
 	case p.Account != nil && p.Account.Agent == "codex":
 		return 1
-	case p.Account != nil && p.Account.Agent == "copilot":
-		// it searches for its own models only: another's searches would
-		// spend its premium requests, which no one asked for
+	case p.Account != nil && (p.Account.Agent == "copilot" || p.Account.Agent == provider.ChatGPTAPIID):
+		// they search for their own models only: another's searches would
+		// spend their quota, which no one asked for
 		return -1
 	case searchesItself(p, provider.Anthropic):
 		return 2
