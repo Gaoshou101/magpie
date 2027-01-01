@@ -207,7 +207,11 @@ func TestGroupImportPatterns(t *testing.T) {
 
 // The command an import suggests is pasted into a shell, and the pattern in
 // it is whatever the group's author wrote: a quote in one ended the
-// argument, and what came after it was a command of theirs.
+// argument, and what came after it was a command of theirs. The argument
+// is quoted the way this system's own shell takes it back (quoteArgFor,
+// quoteArg): the test asked for sh's form alone, so it was red on Windows
+// alone, where CI only compiles this package's tests and nothing showed
+// it (#12108).
 func TestGroupImportSuggestsOneArgument(t *testing.T) {
 	groupsHome(t)
 	text := `{"magpie":"routing-group","version":1,"group":{"id":"all","name":"All","match":["custom/*'; touch pwned; '"]}}`
@@ -215,8 +219,8 @@ func TestGroupImportSuggestsOneArgument(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`'models+=<provider>/*'\''; touch pwned; '\'''`, `'models-=custom/*'\''; touch pwned; '\'''`} {
-		if !strings.Contains(out, want) {
+	for _, arg := range []string{"models+=<provider>/*'; touch pwned; '", "models-=custom/*'; touch pwned; '"} {
+		if want := quoteArg(arg); !strings.Contains(out, want) {
 			t.Errorf("no %s in %q", want, out)
 		}
 	}
