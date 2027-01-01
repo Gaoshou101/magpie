@@ -3907,6 +3907,11 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 	// a client's "off" is magpie's none, for every route and check below
 	// that reads the body's effort (plugins#334)
 	body = offAsNone(from, body)
+	// a Responses client naming its effort at the top, Chat Completions
+	// style, has it in reasoning where the API reads it, before a relay
+	// hands the field a Responses upstream turns the request away over
+	// (#12129)
+	body = effortAsReasoning(from, body)
 	// an image attached as a file goes as an image, and a text file as its
 	// text, for every check below that asks whether there is one, for the
 	// masking, and on every route (image_file.go, text_file.go)
